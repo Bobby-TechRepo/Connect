@@ -19,11 +19,13 @@ pub fn calculate_folder_size(path: &std::path::Path) -> Result<FolderInfo, io::E
             Ok(entries) => {
                 for entry in entries.flatten() {
                     let entry_path = entry.path();
-                    if entry_path.is_dir() {
+                    // file_type doesn't follow links, so what a link points to is never counted
+                    let file_type = entry.file_type()?;
+                    if file_type.is_dir() {
                         stack.push(entry_path);
                         folder_count += 1;
-                    } else if entry_path.is_file() {
-                        size += entry_path.metadata().unwrap().len();
+                    } else {
+                        size += entry.metadata()?.len();
                         file_count += 1;
                     }
                 }

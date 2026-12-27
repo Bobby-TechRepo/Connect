@@ -5,9 +5,12 @@ import { ContextMenuProvider } from "./context-menu";
 import DeleteFile from "../popups/delefie-file";
 import FileCopying from "../popups/file-copying";
 import useWS from "../../utils/ws-hook";
-import { request } from "../../utils/util";
+import { encodePath, request } from "../../utils/util";
 import usePageHook, { type PageState } from "../../utils/page-hook";
+import { useUserContext } from "./user";
+import type { Drive } from "../../common";
 import CreateFolder from "../popups/create-folder";
+import { showToast } from "../../utils/toast";
 
 type ClipbordCommand = "copy" | "move";
 
@@ -33,9 +36,12 @@ interface AppContextProviderType {
     deleteFile: (file: string) => void;
     deleteSelf: () => void;
     reload: ()=> void;
+    // only the admin has any
+    drives: () => Drive[];
     appState: ()=> AppContextType;
     closeStream: () => void;
     saveClipboard: (clipboard: Clipboard) => void;
+    clearClipboard: () => void;
     paste : (file?: DirectoryFile) => void;
     create: () => void;
 
@@ -61,6 +67,8 @@ const AppContextProvider: ParentComponent = (props) =>{
     const [popUpState, setPopUpState] = createSignal<PopUpState>({ action: "None" });
     const [copyProgress, setCopyProgress] = createSignal<ProgressReport<CopyProgressEvent>>();
     const [deleteProgress, setDeleteProgress] = createSignal<ProgressReport<DeletePregressEvent>>();
+    const [drives, setDrives] = createSignal<Drive[]>([]);
+    const { sessionState } = useUserContext();
     const { setMessageListener, send } = useWS('/api/process');
 
     const page = usePageHook<AppPages, AppPanels>("Directory");
@@ -74,13 +82,18 @@ const AppContextProvider: ParentComponent = (props) =>{
         setDeleteProgress();
     }
 
+    const dismissPopup = () =>{
+        closePopup();
+        clearReports();
+    }
+
     // fetching initial directory details from api based on the url path on load
     const fetchDirectory = async (path?: string) => {
         const currentPath = path ?? localStorage.getItem('path') ?? "/";
         setState(init => { return { ...init, loading: true, error: undefined, target: "directory" } });
 
         try{
-            const result = await request({ url: `/api${currentPath}` });
+            const result = await request({ url: `/api${encodePath(currentPath)}` });
             if(result.isFirst){
                 const response = result.first;
                 const directory = response.data as DirectoryDetails;
@@ -95,6 +108,28 @@ const AppContextProvider: ParentComponent = (props) =>{
             console.error("Error fetching initial directory:", error);
             setState(init => { return { ...init, loading: false, directory: undefined, error: "Failed to load directory details" } });
         }
+    }
+
+    const fetchDrives = async () =>{
+        if(sessionState().data?.user.role !== "admin"){
+            return;
+        }
+        try{
+            const result = await request({ url: "/drives" });
+            if(result.isFirst){
+                setDrives(result.first.data as Drive[]);
+            }else{
+                console.error(result.second.error);
+            }
+        }catch(error){
+            console.error("Error fetching drives:", error);
+        }
+    }
+
+    // for after a change, which also changes the free space
+    const refresh = () =>{
+        fetchDrives();
+        return fetchDirectory();
     }
 
     const deleteFile = async (file?: string) => {
@@ -125,30 +160,34 @@ const AppContextProvider: ParentComponent = (props) =>{
             try{
                 const result = await request({ url: `/api/${ state().clipboard?.command}`, method: "PATCH", input: { filePath: file.path, dest } });
                 if(result.isFirst){
-                    fetchDirectory();
+                    showToast(`Moved ${file.name}.`);
+                    refresh();
                 }else{
                     const response = result.second;
                     console.error(response.error);
-                    alert(response.error.message);
+                    showToast(response.error.message, "error");
+                    setState(init => { return { ...init, loading: false } });
                 }
 
                 if(state().clipboard?.command === 'move'){
                     setState(init => { return { ...init, clipboard: undefined } });
                 }
             }catch(error){
-                setState(init => { return { ...init, loading: false, error } });
+                setState(init => { return { ...init, loading: false } });
                 console.error(`Error pasting file ${file}:`, error);
-                alert(`Failed to ${ state().clipboard?.command } ${file.name}`);
+                showToast(`${file.name} couldn't be moved. Check your connection.`, "error");
             }
         }
     }
 
     onMount(()=> {
-        fetchDirectory();
+        refresh();
 
         setMessageListener((message)=>{
             console.log('Received message from server:', message);
             if(message.completed){
+                fetchDrives();
+                showToast(message.operation === "delete" ? "Deleted." : "Copy finished.");
                 if(message.operation === "delete" && popUpState().action === "Delete File" && !popUpState().file){
                     const currentPath = state().directory?.path;
                     const pathSegments = currentPath?.split("/").filter(segment => segment.length > 0)!;
@@ -158,7 +197,12 @@ const AppContextProvider: ParentComponent = (props) =>{
                         localStorage.setItem('path', parentPath);
                     }).then(closePopup).finally(clearReports);
                 }else{
-                    fetchDirectory().then(closePopup).finally(clearReports);
+                    fetchDirectory().then(()=>{
+                        // a copy that was hidden shouldn't close what was opened since
+                        if(popUpState().action === (message.operation === "delete" ? "Delete File" : "File Copying")){
+                            closePopup();
+                        }
+                    }).finally(clearReports);
                 }
             }else{
                 switch(message.operation){
@@ -176,6 +220,11 @@ const AppContextProvider: ParentComponent = (props) =>{
                             setCopyProgress({ progress });  
                         }else{
                             setCopyProgress(init => { return { ...init, errorMessage: message.message } });
+                            // the copy may have been hidden, and then nothing else would tell
+                            if(popUpState().action !== "File Copying"){
+                                showToast(message.message ?? "The copy failed.", "error");
+                                setCopyProgress();
+                            }
                         }
                         break;
                 }
@@ -195,7 +244,8 @@ const AppContextProvider: ParentComponent = (props) =>{
                 localStorage.setItem('path', path);
             });
         },
-        reload: () => fetchDirectory(),
+        reload: () => { refresh(); },
+        drives,
         deleteFile: async (file: string) =>{
             setPopUpState({ action: "Delete File", file });
         },
@@ -205,6 +255,7 @@ const AppContextProvider: ParentComponent = (props) =>{
         stream: (file)=> page.choosePage("Streaming", file),
         closeStream: () => page.choosePage("Directory"),
         saveClipboard: (clipboard) => setState(init => { return { ...init, clipboard } }),
+        clearClipboard: () => setState(init => { return { ...init, clipboard: undefined } }),
         create: () => {
             setPopUpState({  action: "Create Folder"});
         },
@@ -215,10 +266,10 @@ const AppContextProvider: ParentComponent = (props) =>{
         <AppContext.Provider value={providerValue}>
             {props.children}
             <Show when={popUpState().action === "Delete File"}>
-                <DeleteFile file={popUpState().file} cancel={closePopup} procced={deleteFile} progressReport={deleteProgress()} />
+                <DeleteFile file={popUpState().file} cancel={dismissPopup} procced={deleteFile} progressReport={deleteProgress()} />
             </Show>
             <Show when={popUpState().action === "File Copying"}>
-                <FileCopying file={popUpState().file!} progressReport={copyProgress()!} destination={popUpState().destination!}/>
+                <FileCopying file={popUpState().file!} progressReport={copyProgress()} destination={popUpState().destination!} close={dismissPopup}/>
             </Show>
             <Show when={popUpState().action === "Create Folder"}>
                 <CreateFolder done={() => { closePopup(); fetchDirectory(); }} cancel={closePopup}/>

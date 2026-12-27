@@ -57,7 +57,7 @@ pub fn delete<P: AsRef<Path>>( path: P, callback: DeleteCallback) -> io::Result<
         send_progress(&tx, &path_buf, total_deleted, 0, 0, None);
 
         let total_files_result = {
-            let metadata = fs::metadata(&path_buf);
+            let metadata = fs::symlink_metadata(&path_buf);
             if metadata.is_err(){
                 io::Result::Err(metadata.err().unwrap())
             }else if metadata.unwrap().is_dir(){
@@ -105,6 +105,22 @@ pub fn delete<P: AsRef<Path>>( path: P, callback: DeleteCallback) -> io::Result<
 }
 
 
+// Windows needs links to folders, including junctions, to be removed as folders
+#[cfg(windows)]
+fn remove_file_or_link(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
+    use std::os::windows::fs::FileTypeExt;
+
+    if metadata.file_type().is_symlink_dir() {
+        return fs::remove_dir(path);
+    }
+    fs::remove_file(path)
+}
+
+#[cfg(not(windows))]
+fn remove_file_or_link(path: &Path, _metadata: &fs::Metadata) -> io::Result<()> {
+    fs::remove_file(path)
+}
+
 #[derive(Debug)]
 enum ProcessState {
     FirstVisit(PathBuf),
@@ -118,7 +134,8 @@ fn delete_iterative( path: &PathBuf, tx: &Sender<DeleteProgress>, total_files: i
     while let Some(state) = stack.pop() {
         match state {
             ProcessState::FirstVisit(current_path) => {
-                let metadata = fs::metadata(&current_path)?;
+                // symlink_metadata doesn't follow links, so only the link is deleted and never what it points to
+                let metadata = fs::symlink_metadata(&current_path)?;
                 
                 if metadata.is_dir() {
                     // Read directory contents
@@ -142,8 +159,8 @@ fn delete_iterative( path: &PathBuf, tx: &Sender<DeleteProgress>, total_files: i
                         }
                     }
                 } else {
-                    // It's a file - delete it
-                    let delete_result =  fs::remove_file(&current_path);
+                    // It's a file or a link - delete it
+                    let delete_result = remove_file_or_link(&current_path, &metadata);
                     if delete_result.is_err(){
                         return delete_result;
                     }

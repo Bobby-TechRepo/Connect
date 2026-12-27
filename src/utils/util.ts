@@ -1,4 +1,5 @@
-import type { SignUpData, User} from "../common";
+import type { Drive, DriveType, Role, SignUpData, SiteConfig, User} from "../common";
+import { Err } from "./error";
 
 export const admin_email = "admin@connect.com";
 export const admin_username = "admin";
@@ -61,12 +62,17 @@ export const isVideo = (fileName: string): boolean => {
     return ["mp4", "mkv", "avi"].includes(ext);
 }
 
+export const isImage = (fileName: string): boolean => {
+    const ext = fileName.split('.').pop()?.toLowerCase() ?? "unknown";
+    return ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].includes(ext);
+}
+
 // funtion to convert bytes to human-readable format
-export const formatBytes = (bytes: number, decimals = 2) => {
-    if (bytes === 0) return '0 Bytes';
+export const formatBytes = (bytes: number, decimals = 1) => {
+    if (bytes === 0) return '0 B';
     const k = 1024;
     const dm = decimals < 0 ? 0 : decimals;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+    const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
     return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 }
@@ -76,12 +82,12 @@ export const htmlBuilder = (config: { title: string, jsFile: string, cssFiles?: 
         <html lang="en">
             <head>
                 <title>${config.title}</title>
-                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
                 <link rel="icon" href="/favicon.ico" />
                 ${config.cssFiles?.map(css => `<link rel="stylesheet" href="/assets/css/${css}" />`).join('') ?? ''}
             </head>
             <body>
-                <main id="root"></main>
+                <div id="root"></div>
                 <script src="/assets/js/${config.jsFile}"></script>
             </body>
         </html>`;
@@ -89,10 +95,26 @@ export const htmlBuilder = (config: { title: string, jsFile: string, cssFiles?: 
 
 export const formatAccessLevel = (user?: User) =>{
     if(user?.accessLevel === "read-write"){
-        return "Read Write";
+        return "View and edit";
     }
-    return "Read Only";
+    return "View only";
 }
+
+const roleNames: Record<Role, string> = { admin: "Administrator", user: "User", guest: "Guest" };
+
+const driveTypeNames: Record<DriveType, string> = { local: "Local disk", removable: "Removable drive", network: "Network drive", disc: "Disc" };
+
+export const formatDriveType = (type: DriveType) => driveTypeNames[type];
+
+export const formatDrive = (drive: Drive) => `${drive.label || formatDriveType(drive.type)} (${drive.letter})`;
+
+// The drive at the start of a path such as "/D:/Photos", if there is one
+export const driveOf = (path?: string) => /^\/([A-Z]:)(?=\/|$)/.exec(path ?? "")?.[1];
+
+// The home folder or a whole drive, which can't be deleted
+export const isRootPath = (path?: string) => path === "/" || (driveOf(path) !== undefined && path!.lastIndexOf("/") === 0);
+
+export const formatRole = (role?: Role) => role ? roleNames[role] : "";
 
 export interface RequestSuccess{ status: number, data: any }
 export interface RequestFailed{ status: number, error: any }
@@ -117,28 +139,43 @@ export const request = <T>(data: { url:string, input?: T, method?: string }) =>{
 
 export const isUsernameValid = (username: string) => username.trim().length > 3;
 export const isEmailValid = (email: string) => /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email);
-export const isPassowrdValid = (password: string) => password.length > 6;
+export const isPassowrdValid = (password: string) => password.length >= 6;
 
 export const isFormValid = (data: Partial<SignUpData> & { confirmPassword?: string }, includePassword: boolean = true) =>{
     const errors: Partial<SignUpData> & { confirmPassword?: string } = {};
 
     if(!data.username || !isUsernameValid(data.username)){
-        errors.username = "username is required and should be at least 3 characters";
+        errors.username = "Use at least 4 characters.";
     }
 
     if(!data.email || !isEmailValid(data.email)){
-        errors.email = "a valid email is required";
+        errors.email = "Enter a valid email address.";
     }
 
     if(includePassword){
         if(!data.password || !isPassowrdValid(data.password)){
-            errors.password = "password is required and should be at least 6 characters";
+            errors.password = "Use at least 6 characters.";
         }
         if(data.password !== data.confirmPassword){
-            errors.confirmPassword = "passwords do not match";
+            errors.confirmPassword = "The passwords don't match.";
         }
     }
     return errors;
 }
+
+// Takes the path of a request, without the route it was sent to, back to the file path it stands for
+export const decodePath = (path: string, route: string): string =>{
+    try{
+        return decodeURIComponent(path.slice(route.length));
+    }catch{
+        throw new Err(400, undefined, "invalid path");
+    }
+}
+
+// The admin keeps access during maintenance, to be able to turn it off again
+export const isUnderMaintenance = (user: User, config?: SiteConfig) => Boolean(config?.maintenanceMode) && user.role !== "admin";
+
+// Encodes each name in a path so that characters such as "#" and "%" survive in a URL
+export const encodePath = (path: string) => path.replaceAll("\\", "/").split("/").map(encodeURIComponent).join("/");
 
 export const fileName = (path: string) => path.split( path.includes("\\") ? "\\" : "/").pop()!;

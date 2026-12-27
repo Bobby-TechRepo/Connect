@@ -1,119 +1,69 @@
-@use "common" as common;
+@use "breakpoints" as *;
 
-body{
-    background-image: url("/assets/images/background.png");
-    background-repeat: no-repeat;
-    background-size:cover
+.signin {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(420px, 1fr);
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--surface);
+
+    @include tablet { grid-template-columns: 1fr; background: var(--bg); }
 }
 
-.container{
-    width: 100vw;
-    flex: 1;
-
+.signin-aside {
     display: flex;
-    flex-direction: row;
+    align-items: flex-end;
+    padding: 3.5rem;
+    color: white;
+    background: linear-gradient(to top, rgba(12, 24, 44, 0.88), rgba(12, 24, 44, 0.2) 70%), url("/assets/images/background.png") center / cover;
+
+    @include tablet { display: none; }
+}
+
+.signin-pitch {
+    max-width: 30rem;
+
+    h2 { margin-bottom: 0.625rem; font-size: 2rem; text-wrap: balance; }
+    p { font-size: 1.0625rem; color: rgba(255, 255, 255, 0.86); }
+}
+
+.signin-main {
+    display: flex;
+    align-items: center;
     justify-content: center;
-    align-items: center;
-}
-
-.form-container{
-    width: 40rem;
     padding: 2rem;
-    margin: 2rem;
-    max-width: 36rem;
-    min-width: 24rem;
-    background-color: rgba( 255, 255, 255, 0.1);
-    backdrop-filter: blur(8px);
-    border-radius: 20px;
-    box-shadow: 3px;
+
+    @include phone { align-items: flex-start; padding: 1.5rem 1rem; }
 }
 
-.forms{
-    max-width: 600px;
-    min-width: 340px;
-    padding: 30px;
-    background-color: rgba( 255, 255, 255, 0.1);
-    backdrop-filter: blur(8px);
-    border-radius: 20px;
-    border: solid 0px white;
-    box-shadow: 3px;
-}
-
-form{
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
+.signin-card {
     width: 100%;
+    max-width: 380px;
 
-    font-size: 1rem;
-    color: whitesmoke;
-    margin-left: 0px;
-    font-weight: lighter;
+    @include tablet {
+        max-width: 440px;
+        padding: 2rem;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: var(--surface);
+    }
+    @include phone { padding: 1.5rem 1.25rem; }
 }
 
-$input-height: 3rem;
-$input-border-radius: 6px;
-
-.input-field{
+.signin-brand {
     display: flex;
-    flex-direction: row;
     align-items: center;
-    gap: 8px;
-    height: $input-height;
-    background-color: var(--md-sys-color-surface-container);
+    gap: 0.75rem;
+    margin-bottom: 2rem;
+    font-size: 1.25rem;
+    font-weight: 600;
 
-    margin-top: 5px;
-    padding-left: 12px;
-    padding-right: 12px;
-    padding-top: 6px;
-    padding-bottom: 6px;
-    border-radius: $input-border-radius;
-    width: 100%;
-
-    input{
-        width: 100%;
-        color: var(--md-sys-color-on-surface);
-        font-size: 1rem;
-        border: none;
-        outline: none;
-        height: 100%;
-        background-color: transparent;
-        &::placeholder{
-            opacity: 0.5;
-        }
-        &:focus{
-            border:none;
-            outline: none;
-            box-shadow: none;
-            background-color: transparent;
-        }
-        &:active{
-            border:none;
-            outline: none;
-            box-shadow: none;
-            background-color: transparent;
-        }
-    }
-
-    span{
-        color: var(--md-sys-color-on-surface);
-        font-size: 0.8em;
-        opacity: 0.5;
-    }
+    @include phone { margin-bottom: 1.5rem; }
 }
 
-.options-btn{
-    background-color: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-on-surface);
+.signin-text { margin: 0.25rem 0 1.5rem; color: var(--text-soft); }
 
-    padding-top: 10px;
-    padding-bottom: 10px;
-    width: 100%;
-    height: $input-height;
-    font-size: 16px;
-    font-weight: lighter;
-    text-align: center;
-    border-radius: $input-border-radius;
-    border-style: none;
-    cursor: pointer;
+.signin-switch {
+    margin-bottom: 1.5rem;
+    button { flex: 1; font-weight: 600; font-size: 0.875rem; }
 }

@@ -1,7 +1,16 @@
 import type { AccessLevel, ChangePasswordForm, EditUserFailed, Role, Session, ThemePreference, UserConfig } from "../common";
 import type { User, CreateUserData, SignUpData } from "../common";
 import { DBManager } from "../config";
-import {admin_email, Dual, Trial} from "../utils/util";
+import { Err } from "../utils/error";
+import { Dual, isPassowrdValid } from "../utils/util";
+
+// session valid for 5 days
+export const SESSION_DAYS = 5;
+
+const passwordTooShort = "password should be at least 6 characters";
+
+// checked when there is no account to compare with, so that the answer takes as long as for a real one
+const unusedHash = Bun.password.hash(crypto.randomUUID());
 
 interface UserCreateError{
     email?: string
@@ -15,7 +24,7 @@ class UserRepository{
     private createSession = async(user: User, sessionID?: string ): Promise<Session> =>{
         if(!sessionID){
             const expiresAt = new Date();
-            expiresAt.setDate(expiresAt.getDate() + 5); // session valid for 5 days 
+            expiresAt.setDate(expiresAt.getDate() + SESSION_DAYS);
             
             const session = await this.database.session.create({ data: { userId: user.id, expiresAt } });
             sessionID = session.id;
@@ -42,7 +51,8 @@ class UserRepository{
     }
 
     admin = async(): Promise<User> =>{
-        const init = await this.database.user.findUnique({ where: { email: admin_email } });
+        const config = await this.database.siteConfig.findFirst({ include: { admin: true } });
+        const init = config?.admin;
         if(init){
             return { ...init, role: "admin", accessLevel: "read-write" };
         }
@@ -63,33 +73,27 @@ class UserRepository{
 
         const id = session.userId;
         const user =  await this.findUserById(id);
+        if(!user.initialized){
+            throw new Error("Account has no password yet");
+        }
 
         return this.createSession(user, sessionID);
     }
 
-    login = async (email: string, password?: string): Promise<Dual<Session, UserCreateError>> => {
-        const user = await this.database.user.findUnique({ where: { email } });
-        if(!user){
-            return Dual.second({ email: "Email provided doesn't belong to any account" });
+    login = async (email: string, password: string): Promise<Session | undefined> => {
+        const credentials = await this.database.credentials.findUnique({ where: { email }, include: { user: true } });
+
+        const matches = await Bun.password.verify(password, credentials?.password ?? await unusedHash);
+        if(!credentials || !matches || !credentials.user.initialized){
+            return undefined;
         }
 
-        if(user.initialized){
-            if(!password){
-                return Dual.second({ password: "password is required to login" });
-            }
-            const credentials = await this.database.credentials.findUnique({ where: { email, password } });
-            if (credentials) {
-                return Dual.first(await this.createSession({ ...user, role: user.role as Role, accessLevel: user.accessLevel as AccessLevel }));
-            }else{
-                return Dual.second({ password: "Wrong password, please try again" });
-            }
-        }else{
-            return Dual.first(await this.createSession({ ...user, role: user.role as Role, accessLevel: user.accessLevel as AccessLevel }));
-        }
+        const user = credentials.user;
+        return await this.createSession({ ...user, role: user.role as Role, accessLevel: user.accessLevel as AccessLevel });
     }
 
     create = async (input: CreateUserData): Promise<Dual<User, UserCreateError>> =>{
-        const emailResults = await this.database.credentials.findMany({ where: { email: input.email } });
+        const emailResults = await this.database.user.findMany({ where: { email: input.email } });
         const usernameResults = await this.database.user.findMany({ where: { username: input.username } });
         if(emailResults.length > 0 || usernameResults.length > 0){
             return Dual.second({
@@ -108,8 +112,11 @@ class UserRepository{
     }
 
     register = async (input: { email: string, username: string, password: string }): Promise<Dual<Session, UserCreateError>> =>{
-        console.log("Creating user:", input);
-        const emailResults = await this.database.credentials.findMany({ where: { email: input.email } });
+        if(!isPassowrdValid(input.password)){
+            return Dual.second({ password: passwordTooShort });
+        }
+
+        const emailResults = await this.database.user.findMany({ where: { email: input.email } });
         const usernameResults = await this.database.user.findMany({ where: { username: input.username } });
         if(emailResults.length > 0 || usernameResults.length > 0){
             return Dual.second({
@@ -121,7 +128,7 @@ class UserRepository{
             email: input.email, username: input.username, initialized: true
         } });
         if(user){
-            const credentials = await this.database.credentials.create({ data: { id: user.id, email: input.email, password: input.password } });
+            const credentials = await this.database.credentials.create({ data: { id: user.id, email: input.email, password: await Bun.password.hash(input.password) } });
             if (credentials) {
                 return Dual.first(await this.createSession({ ...user, role: user.role as Role, accessLevel: user.accessLevel as AccessLevel }));
             }else{
@@ -175,41 +182,46 @@ class UserRepository{
         return session.count > 0;
     }
 
-    changePassword = async (input: { id: string, newPassword: string, oldPassword: string }): Promise<Dual<User, Partial<ChangePasswordForm>>> =>{
-        const credentials = await this.database.credentials.findUnique({ where: { id: input.id } });
-
-        if(credentials?.password === input.oldPassword){
-            const init = await this.database.credentials.update({ 
-                where: { id: input.id }, data: { password: input.newPassword }, include: { user: true }
-            });
-            return Dual.first({ ...init.user, role: init.user.role as Role, accessLevel: init.user.accessLevel as AccessLevel });
+    // Also ends the user's other sessions, so that a stolen one stops working
+    changePassword = async (input: { id: string, sessionID: string, newPassword: string, oldPassword: string }): Promise<Dual<User, { error: Partial<ChangePasswordForm> }>> =>{
+        if(!isPassowrdValid(input.newPassword)){
+            return Dual.second({ error: { newPassword: passwordTooShort } });
         }
-        return Dual.second({ oldPassword: "Incorrect password, check and try again" });
+
+        const credentials = await this.database.credentials.findUnique({ where: { id: input.id } });
+        if(!credentials || !await Bun.password.verify(input.oldPassword, credentials.password)){
+            return Dual.second({ error: { oldPassword: "Incorrect password, check and try again" } });
+        }
+
+        const init = await this.database.credentials.update({ 
+            where: { id: input.id }, data: { password: await Bun.password.hash(input.newPassword) }, include: { user: true }
+        });
+        await this.database.session.deleteMany({ where: { userId: input.id, NOT: { id: input.sessionID } } });
+
+        return Dual.first({ ...init.user, role: init.user.role as Role, accessLevel: init.user.accessLevel as AccessLevel });
     }
 
+    needsPassword = async (id: string): Promise<boolean> => !(await this.findUserById(id)).initialized;
+
+    // Sets the first password of an account created by the admin, then signs its owner in
     createPassword = async (input: { id: string, password: string }): Promise<Session> =>{
+        if(!isPassowrdValid(input.password)){
+            throw new Err(400, undefined, passwordTooShort);
+        }
+
         const user = await this.database.user.findUnique({ where: { id: input.id } });
-        if(!user){
-            throw new Error(`user with id: ${input.id} not found`);
+        if(!user || user.initialized){
+            throw new Err(400, undefined, "this invite link is no longer valid");
         }
 
-        if(user.initialized){
-            throw new Error("account password alread set");
-        }
+        const password = await Bun.password.hash(input.password);
+        await this.database.$transaction([
+            this.database.credentials.create({ data: { id: user.id, password, email: user.email } }),
+            this.database.user.update({ where: { id: user.id }, data: { initialized: true } }),
+            this.database.session.deleteMany({ where: { userId: user.id } })
+        ]);
 
-        const init = await this.database.credentials.create({
-            data: { id: input.id,  password: input.password, email: user.email }
-        });
-
-        await this.database.user.update({
-            where: { id: init.id },
-            data: { initialized: true }
-        });
-
-        if(!init){
-            throw new Error("password creation failed, please try again");
-        }
-        return await this.createSession({ ...user, role: user.role as Role, accessLevel: user.accessLevel as AccessLevel });
+        return await this.createSession({ ...user, initialized: true, role: user.role as Role, accessLevel: user.accessLevel as AccessLevel });
     }
 
     users = async (): Promise<User[]> =>{

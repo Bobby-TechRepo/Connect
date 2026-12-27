@@ -87,6 +87,19 @@ export interface SiteConfigUpdate{
     allowGuestDownload: boolean
 }
 
+export type DriveType = "local" | "removable" | "network" | "disc";
+
+export interface Drive{
+    letter: string // such as "D:"
+    label: string
+    type: DriveType
+    fileSystem: string
+
+    // in bytes
+    total: number
+    free: number
+}
+
 export interface State<T>{
     loading: boolean;
     data?: T;

@@ -20,6 +20,14 @@ interface UploadContextType{
     uploadState: () => UploadContextState
 }
 
+const errorMessage = (response: string): string =>{
+    try{
+        return JSON.parse(response).message ?? response;
+    }catch{
+        return response;
+    }
+}
+
 const UploadContext = createContext<UploadContextType>();
 
 const UploadContextProvider: ParentComponent = (props) =>{
@@ -58,11 +66,11 @@ const UploadContextProvider: ParentComponent = (props) =>{
                 setState(init => { return { ...init, status: 'Upload complete!', uploads, loading: false } });
                 appContext.reload();
             } else {
-                setState(init => { return { ...init, status: 'Upload failed', error: `Error: ${xhr.responseText}`, progress: 0 } });
+                setState(init => { return { ...init, status: 'Upload failed', error: errorMessage(xhr.responseText), progress: 0, loading: false } });
             }
         });
     
-        xhr.addEventListener('error', (error) => setState(init => { return { ...init, status: 'Upload failed', error: `Upload failed: ${error}`, progress: 0 } }));
+        xhr.addEventListener('error', () => setState(init => { return { ...init, status: 'Upload failed', error: "Unable to reach the server", progress: 0, loading: false } }));
         xhr.send(formData);
     };
 

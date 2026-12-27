@@ -151,7 +151,7 @@ const deleteFile = (filePath: string, onProcess?: (event: DeletePregressEvent)=>
         }
         const error_callback = (error: string) => reject(new Error(error));
 
-        delete_with_progress([filePath, callback, error_callback])
+        delete_with_progress([filePath, callback, error_callback]).catch((error)=> reject(error));
     });
 }
 

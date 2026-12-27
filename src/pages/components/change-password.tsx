@@ -1,83 +1,68 @@
-import { createSignal, Show, type JSX } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import { useAccountsContext } from "../providers/accounts";
 import type { ChangePasswordForm } from "../../common";
-import FormInput from "./form-input";
 import { isPassowrdValid, request } from "../../utils/util";
+import { showToast } from "../../utils/toast";
+import FormInput from "./form-input";
 import InputError from "./input-error";
+import { Button } from "./button";
 
 const ChangePassword = () => {
     const { closePanel } = useAccountsContext();
+    const [data, setData] = createSignal<ChangePasswordForm>({ oldPassword: "", newPassword: "", confirmPassword: "" });
     const [errors, setErrors] = createSignal<{ message?: string, error?: Partial<ChangePasswordForm> }>({});
+    const [loading, setLoading] = createSignal(false);
 
-    const submitRequest = async(data: ChangePasswordForm) =>{
+    const update = (change: Partial<ChangePasswordForm>) => setData(init => ({ ...init, ...change }));
+
+    const save = async () =>{
+        setLoading(true);
         try{
-            const result = await request({ url: "/user/password", input: data, method: "PATCH"});
+            const result = await request({ url: "/api/user/password", input: data(), method: "PATCH"});
             if(result.isFirst){
-                 alert("password changed successfully");
+                showToast("Password changed. Your other devices were signed out.");
                 closePanel();
             }else{
-                const response = result.second;
-                if(response.status === 400){
-                    setErrors(response.error);
-                }else{
-                    console.error(response);
-                    setErrors({ message: response.error.message });
-                }
+                setErrors(result.second.error);
             }
         }catch(error){
             console.error(error);
-            setErrors({ message: "An error occurred. Please try again." });
+            setErrors({ message: "Can't reach the server. Check your connection and try again." });
         }
+        setLoading(false);
     }
 
     const submit: JSX.EventHandler<HTMLFormElement, SubmitEvent> = (event) =>{
         event.preventDefault();
 
-        const formData = new FormData(event.currentTarget);
-        const data: ChangePasswordForm = {
-            oldPassword: formData.get("old-password")?.toString() ?? "",
-            newPassword: formData.get("new-password")?.toString() ?? "",
-            confirmPassword: formData.get("confirm-password")?.toString() ?? ""
+        const invalid: Partial<ChangePasswordForm> = {}
+        if(!data().oldPassword){
+            invalid.oldPassword = "Enter your current password.";
         }
-
-        const init: Partial<ChangePasswordForm> = {}
-        if(!isPassowrdValid(data.oldPassword)){
-            init.oldPassword = "Password provided is invalid, confirm and try again";
+        if(!isPassowrdValid(data().newPassword)){
+            invalid.newPassword = "Use at least 6 characters.";
         }
-
-        if(!isPassowrdValid(data.newPassword)){
-            init.newPassword = "New passowrd must be atleast 6 characters"
+        if(data().newPassword !== data().confirmPassword){
+            invalid.confirmPassword = "The passwords don't match.";
         }
+        setErrors({ error: invalid });
 
-        if(data.newPassword !== data.confirmPassword){
-            init.confirmPassword = "Password mismatch, confirm and try again";
+        if(Object.keys(invalid).length === 0){
+            save();
         }
-
-        if(Object.keys(init).length > 0){
-            setErrors({ error: init });
-            return;
-        }
-
-        submitRequest(data);
     }
     
     return (
-        <div style={{ display: "flex", "flex-direction": "column", width: "100%", height: "100%" }}>
-            <h1 style={{ "padding": "2rem 2rem 1rem 2rem", "font-weight": "300" }}>Change Password</h1>
-            <div style={{ width: "100%", display: "flex", "flex-direction": "column", flex: 1, gap: "1rem", padding: "1rem" }}>
-                <form onSubmit={submit} style={{ display: "flex", "flex-direction": "column", gap: "1rem", flex: 1 }}>
-                    <FormInput label="Current Password" type="password" placeholder="Enter current password" name="old-password" error={errors().error?.oldPassword} />
-                    <FormInput label="New Password" type="password" placeholder="Enter new password" name="new-password" error={errors().error?.newPassword} />
-                    <FormInput label="Confirm Password" type="password" placeholder="Confirm new password" name="confirm-password" error={errors().error?.confirmPassword} />
-                    <div style={{ flex: 1, display: "flex", "flex-direction": "column-reverse" }}>
-                        <button type="submit" style={{ padding: "0.7rem", "border-radius": "4px", border: "none", background: "#4CAF50", color: "white", cursor: "pointer" }}>Change Password</button>
-                        <Show when={errors().message}>
-                            <InputError message={errors().message} />
-                        </Show>
-                    </div>
-                </form>
+        <form class="form form-panel" onSubmit={submit} noValidate>
+            <FormInput label="Current password" type="password" name="old-password" autocomplete="current-password" value={data().oldPassword} valueChange={(oldPassword)=> update({ oldPassword })} error={errors().error?.oldPassword} />
+            <FormInput label="New password" type="password" name="new-password" hint="At least 6 characters." autocomplete="new-password" value={data().newPassword} valueChange={(newPassword)=> update({ newPassword })} error={errors().error?.newPassword} />
+            <FormInput label="Confirm new password" type="password" name="confirm-password" autocomplete="new-password" value={data().confirmPassword} valueChange={(confirmPassword)=> update({ confirmPassword })} error={errors().error?.confirmPassword} />
+            <InputError message={errors().message} />
+            <div class="form-actions">
+                <Button onClick={closePanel}>Cancel</Button>
+                <Button type="submit" variant="primary" loading={loading()}>Change password</Button>
             </div>
-        </div>
+        </form>
     );
 }
 

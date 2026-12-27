@@ -2,7 +2,9 @@ import { createContext, createSignal, onMount, Show, useContext, type ParentComp
 import type { CreateUserData, EditUserFailed, EditUserFormData, UpdateProfileData, UpdateProfileFailed, User } from "../../common";
 import { useUserContext } from "./user";
 import { request } from "../../utils/util";
+import { showToast } from "../../utils/toast";
 import DeleteUser from "../popups/delete-user";
+import InviteLink from "../popups/invite-link";
 import usePageHook, { type PageState } from "../../utils/page-hook";
 
 export type AccountsPages = "profile" | "users" | "settings"
@@ -15,8 +17,9 @@ type AccountsState = {
 }
 
 type PopUpState = {
-    action: "None" | "Delete_User",
-    user?: User
+    action: "None" | "Delete_User" | "Invite_Link",
+    user?: User,
+    invite?: string
 }
 
 export type CreateUserFailedResult = {message?: string, error?: Partial<CreateUserData>};
@@ -28,6 +31,7 @@ type AccountsStateType = {
     choosePage: (page: AccountsPages) => void,
     createUser: (data: CreateUserData) => Promise<CreateUserFailedResult>,
     deleteUser: (user: User) => Promise<void>,
+    inviteUser: (user: User) => Promise<void>,
     updateProfile: (data: UpdateProfileData) => Promise<UpdateProfileFailed>,
     updateUser: (data: EditUserFormData) => Promise<EditUserFailed>
 }
@@ -36,7 +40,7 @@ const AccountsStateContext = createContext<AccountsStateType>();
 
 const AccountsStateProvider: ParentComponent = (props) =>{
     const [state, setState] = createSignal<AccountsState>({ loading: false, users: [] });
-    const {sessionState} = useUserContext();
+    const user = useUserContext();
     const [popUpState, setPopUpState] = createSignal<PopUpState>({ action: "None" });
 
     const pageHook = usePageHook<AccountsPages, AccountsPanels>("profile");
@@ -76,9 +80,9 @@ const AccountsStateProvider: ParentComponent = (props) =>{
                 if(result.isFirst){
                     const response = result.first;
                     if(response.status === 201){
-                        const newUser = response.data as User;
+                        const { user: newUser, invite } = response.data as { user: User, invite: string };
                         setState(init => ({ ...init, users: [...init.users, newUser] }));
-                        alert("User created successfully");
+                        setPopUpState({ action: "Invite_Link", user: newUser, invite });
                         pageHook.closePanel();
                     }
                 }else{
@@ -101,17 +105,27 @@ const AccountsStateProvider: ParentComponent = (props) =>{
         deleteUser: async (user: User) =>{
             setPopUpState({ action: "Delete_User", user });
         },
+        inviteUser: async (user: User) =>{
+            try{
+                const result = await request({ url: "/api/user/invite", input: { id: user.id }, method: "POST" });
+                if(result.isFirst){
+                    setPopUpState({ action: "Invite_Link", user, invite: result.first.data.invite });
+                }else{
+                    showToast(result.second.error.message, "error");
+                }
+            }catch(error){
+                console.error(error);
+                showToast("The invite link couldn't be created. Check your connection.", "error");
+            }
+        },
         updateProfile: async (data: UpdateProfileData) =>{
             let init: UpdateProfileFailed = {};
             try{
                 const result = await request({ url: `/api/user`, method: "PATCH", input: data });
                 if(result.isFirst){
-                    const response = result.first;
-                        if (response.status === 200) {
-                        fetchUsers().finally(()=>{
-                            pageHook.closePanel()
-                        });
-                    }
+                    user.updateProfile(data);
+                    showToast("Profile updated.");
+                    pageHook.closePanel();
                 }else{
                     const response = result.second;
                     init = response.error;
@@ -129,7 +143,7 @@ const AccountsStateProvider: ParentComponent = (props) =>{
                 if(result.isFirst){
                     const response = result.first;
                     if(response.status === 200){
-                        alert("User update successfully");
+                        showToast("User updated.");
                         fetchUsers().finally(()=>{
                             pageHook.closePanel();
                         });
@@ -148,7 +162,7 @@ const AccountsStateProvider: ParentComponent = (props) =>{
     };
 
     onMount(() => {
-        if(sessionState().data?.user.role === "admin"){
+        if(user.sessionState().data?.user.role === "admin"){
             fetchUsers();
         }
     });
@@ -158,8 +172,13 @@ const AccountsStateProvider: ParentComponent = (props) =>{
             {props.children}
             <Show when={popUpState().action === "Delete_User"}>
                 <DeleteUser user={popUpState().user!} cancel={closePopup} done={()=>{
+                    // it may have been opened from the details of that user
+                    pageHook.closePanel();
                     fetchUsers().finally(closePopup);
                 }}/>
+            </Show>
+            <Show when={popUpState().action === "Invite_Link"}>
+                <InviteLink user={popUpState().user!} invite={popUpState().invite!} close={closePopup}/>
             </Show>
         </AccountsStateContext.Provider>
     );

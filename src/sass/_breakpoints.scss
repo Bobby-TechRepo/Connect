@@ -1,0 +1,7 @@
+// Phones have one column and sheets, tablets a sidebar with icons only
+
+$phone: 700px;
+$tablet: 1100px;
+
+@mixin phone { @media (max-width: $phone){ @content; } }
+@mixin tablet { @media (max-width: $tablet){ @content; } }

@@ -1,10 +1,12 @@
+import { realpathSync } from "fs";
 import { homedir } from "os";
-import { join } from "path";
-import { statSync } from "fs";
-import { stat, rm, rename as fsRename, mkdir } from 'fs/promises';
+import { join, parse, posix } from "path";
+import { cp, lstat, mkdir, readdir, realpath, rename as fsRename, rm, stat } from 'fs/promises';
 import { copy, deleteFile, type CopyProgressEvent, type DeletePregressEvent } from "../utils/file-handle_bridge";
 import type { FileReport, User } from "../common";
-import { report } from "process";
+import { Err } from "../utils/error";
+import { checkName, isInside, pathExists, resolveEntry, resolveInside, splitPath } from "../utils/safe-path";
+import { driveRoot, splitDrivePath } from "../utils/drives";
 import { fileName } from "../utils/util";
 
 export interface DirectoryFile{ 
@@ -17,241 +19,301 @@ export interface DirectoryDetails{
     files: DirectoryFile[]
 }
 
-const getName = (path: string) =>{
-    let init: string[];
+type Report = (fileReport: FileReport) => void | Promise<void>;
 
-    if(path.includes("/")){
-        init = path.split("/");
-    }else{
-        init = path.split("\\");
+// Kept by Windows for itself at the top of a drive
+const SYSTEM_ENTRIES = ["system volume information", "pagefile.sys", "hiberfil.sys", "swapfile.sys", "dumpstack.log.tmp", "config.msi"];
+
+const isHidden = (name: string) => name.startsWith(".");
+const isSystemEntry = (name: string) => name.startsWith("$") || SYSTEM_ENTRIES.includes(name.toLowerCase());
+
+const { SystemRoot, ProgramFiles, "ProgramFiles(x86)": ProgramFilesX86, ProgramData } = process.platform === "win32" ? process.env : {} as NodeJS.ProcessEnv;
+
+// Where a path sent by a client starts: the home folder, or a drive for paths like "/D:/Photos"
+interface Location{ root: string, path: string, drive?: string }
+
+interface Options{
+    homePath?: string,
+    driveRoot?: (letter: string) => string | undefined,
+    // folders that can be opened, but in which nothing can be changed
+    systemPaths?: string[],
+    appPath?: string
+}
+
+// Adds a number to the name until it doesn't clash with an existing file or folder.
+const freePath = async (directory: string, name: string): Promise<string> =>{
+    const { name: base, ext } = parse(name);
+
+    let path = join(directory, name);
+    for(let suffix = 1; await pathExists(path); suffix++){
+        path = join(directory, `${base}-${suffix}${ext}`);
     }
-
-    return init[init.length - 1]!;
+    return path;
 }
 
 class FilesRepository{
-    homePath: string;
+    private homePath: string;
+    private driveRoot: (letter: string) => string | undefined;
+    private systemPaths: string[];
+    private appPath: string;
 
-    constructor(){
-        this.homePath = homedir();
+    constructor(options: Options = {}){
+        this.homePath = options.homePath ?? homedir();
+        this.driveRoot = options.driveRoot ?? driveRoot;
+        this.systemPaths = options.systemPaths ?? [SystemRoot, ProgramFiles, ProgramFilesX86, ProgramData].filter(path => path !== undefined);
+        this.appPath = realpathSync(options.appPath ?? process.cwd());
     }
 
-    get = async (user: User, path: string): Promise<DirectoryDetails> => {
-        //console.log(`Fetching directory details for path: ${join(this.homePath, path)}`);
-
-        let result: string[];
-        if(user.role === "guest" && (path === "/" || path === "\\")){
-            result = FilesRepository.Libraries;
-        }else{
-            result = (await Bun.$`ls ${join(this.homePath, path)}`.text()).split('\n').filter(file => file);
+    // Everyone starts in the home folder, only the admin can leave it for a drive
+    private locate = async (user: User, input: string): Promise<Location> =>{
+        const target = splitDrivePath(input);
+        const root = target && this.driveRoot(target.letter);
+        if(!target || !root){
+            return { root: this.homePath, path: input };
         }
 
-        let folders: DirectoryFile[] = [];
-        let files: DirectoryFile[] = [];
-        for(const name of result){
-            try {
-                const absolutePath = join(path, name);
-                //console.log(`Processing file: ${absolutePath}`);
+        if(user.role !== "admin"){
+            throw new Err(403, undefined, "only the admin can open drives");
+        }
+        if(!await pathExists(root).catch(() => false)){
+            throw new Err(404, undefined, `drive ${target.letter} isn't available`);
+        }
+        return { root, path: target.rest, drive: target.letter };
+    }
 
-                const stats = statSync(join(this.homePath, absolutePath));
+    // The folder of this app holds its passwords and database, and it can be inside the home folder
+    private checkPrivate = (user: User, path: string): string =>{
+        if(user.role !== "admin" && isInside(this.appPath, path)){
+            throw new Err(403, undefined, "only the admin can open this folder");
+        }
+        return path;
+    }
+
+    private resolve = async (user: User, input: string): Promise<string> =>{
+        const { root, path } = await this.locate(user, input);
+        return this.checkPrivate(user, await resolveInside(root, path));
+    }
+
+    private resolveEntry = async (user: User, directory: string, name: string): Promise<string> =>{
+        const { root, path } = await this.locate(user, directory);
+        return this.checkPrivate(user, await resolveEntry(root, path, name));
+    }
+
+    // Splits a path into the folder and the name of the file or folder it points to
+    private entry = async (user: User, input: string): Promise<string> =>{
+        const { root, path, drive } = await this.locate(user, input);
+        const names = splitPath(path);
+        const name = names.pop();
+        if(!name){
+            throw new Err(400, undefined, `${drive ? "a drive" : "the home folder"} can't be changed`);
+        }
+        return this.checkPrivate(user, await resolveEntry(root, names.join("/"), name));
+    }
+
+    private checkWritable = (directory: string) =>{
+        if(this.systemPaths.some(path => isInside(path, directory))){
+            throw new Err(403, undefined, "system folders can't be changed");
+        }
+    }
+
+    // Moving, renaming or deleting one of these, or a folder around it, would break this computer or this app
+    private checkRemovable = (path: string) =>{
+        this.checkWritable(path);
+        if([...this.systemPaths, this.homePath, this.appPath].some(kept => isInside(path, kept))){
+            throw new Err(403, undefined, "this folder is needed by the system or by this app, so it can't be moved, renamed or deleted");
+        }
+    }
+
+    private directory = async (user: User, path: string): Promise<string> =>{
+        const directory = await this.resolve(user, path);
+        if(!await pathExists(directory) || !(await stat(directory)).isDirectory()){
+            throw new Err(404, undefined, "folder not found");
+        }
+        return directory;
+    }
+
+    // Guests can only read what is inside the library folders
+    private checkGuest = async (user: User, absolutePath: string) =>{
+        if(user.role !== "guest"){
+            return;
+        }
+        for(const library of FilesRepository.Libraries){
+            const libraryPath = await realpath(join(this.homePath, library)).catch(() => undefined);
+            if(libraryPath && isInside(libraryPath, absolutePath)){
+                return;
+            }
+        }
+        throw new Err(403, undefined, "you are not allowed to open this path");
+    }
+
+    get = async (user: User, input: string): Promise<DirectoryDetails> => {
+        const { path: inner, drive } = await this.locate(user, input);
+        const path = `/${[...(drive ? [drive] : []), ...splitPath(inner)].join("/")}`;
+        const directory = await this.directory(user, path);
+        const isDrive = path === `/${drive}`;
+
+        let names: string[];
+        if(user.role === "guest" && path === "/"){
+            names = FilesRepository.Libraries;
+        }else{
+            await this.checkGuest(user, directory);
+            names = (await readdir(directory)).filter(name => !isHidden(name) && !(isDrive && isSystemEntry(name)));
+        }
+
+        const folders: DirectoryFile[] = [];
+        const files: DirectoryFile[] = [];
+        for(const name of names){
+            const absolutePath = join(directory, name);
+            const filePath = posix.join(path, name);
+            try {
+                const stats = await stat(absolutePath);
 
                 if(stats.isDirectory()){
-                    let fileCount = 0;
-                    let folderCount = 0;
+                    const children = (await readdir(absolutePath, { withFileTypes: true })).filter(child => !isHidden(child.name));
+                    const folderCount = children.filter(child => child.isDirectory()).length;
 
-                    (await Bun.$`ls ${join(this.homePath, absolutePath)}`.text()).split('\n').filter(init => init).forEach((init)=>{
-                        const subStats = statSync(join(this.homePath, absolutePath, init));
-
-                        if(subStats.isDirectory()){
-                            folderCount += 1;
-                        }else{
-                            fileCount += 1
-                        }
-                    });
-
-                    folders.push({ name, path: absolutePath, fileCount, folderCount, isDir: true });
+                    folders.push({ name, path: filePath, fileCount: children.length - folderCount, folderCount, isDir: true });
                 }else{
-                    files.push({ name, path: absolutePath, size: stats.size, isDir: false });
+                    files.push({ name, path: filePath, size: stats.size, isDir: false });
                 }
             }catch (error) {
                 console.error(`Error processing file ${name} in path ${path}:`, error);
             }
         }
 
-        const name = path === "/" ? "Home" : getName(path);
+        folders.sort((a, b)=> a.name.localeCompare(b.name));
+        files.sort((a, b)=> a.name.localeCompare(b.name));
 
-        folders = folders.sort((a, b)=> a.name.localeCompare(b.name));
-        files = files.sort((a, b)=> a.name.localeCompare(b.name));
-
-        return { name, path, files: [...folders, ...files] };
+        return { name: path === "/" ? "Home" : posix.basename(path), path, files: [...folders, ...files] };
     }
 
-    serve = (path: string) => {
-        const absolutePath = this.filePath(path);
-        
-        return Bun.file(absolutePath);
+    // Finds a file that the user is about to preview or download
+    open = async (user: User, path: string) =>{
+        const absolutePath = await this.resolve(user, path);
+        await this.checkGuest(user, absolutePath);
+
+        if(!await pathExists(absolutePath) || !(await stat(absolutePath)).isFile()){
+            throw new Err(404, undefined, "File not found");
+        }
+        return { file: Bun.file(absolutePath), name: splitPath(path).pop()! };
     }
 
-    filePath = (path: string): string =>{
-        const absolutePath = join(this.homePath, path);
-        console.log(`Saving file at: ${absolutePath}`);
+    save = async (input: { user: User, path: string, file: File, report?: Report }) =>{
+        const directory = await this.directory(input.user, input.path);
+        this.checkWritable(directory);
+        const finalPath = await freePath(directory, checkName(input.file.name));
 
-        return absolutePath;
+        await Bun.write(finalPath, input.file);
+        console.log(`finished saving file: ${finalPath}`);
+
+        await input.report?.({ message: `${input.user.username} uploaded file: ${input.file.name} to path: ${input.path}`, ntype: "info" });
     }
 
-    fileExists = async (path: string, relative: boolean = true): Promise<boolean> => {
+    copy = async (input: { user: User, filePath: string, dest: string, onProcess?: (progress: CopyProgressEvent)=>void, report?: Report }) =>{
+        const { root, path, drive } = await this.locate(input.user, input.filePath);
+        if(splitPath(path).length === 0){
+            throw new Err(400, undefined, `${drive ? "a whole drive" : "the home folder"} can't be copied`);
+        }
+
+        const source = this.checkPrivate(input.user, await resolveInside(root, path));
+        if(input.user.role !== "admin" && isInside(source, this.appPath)){
+            throw new Err(403, undefined, "this folder contains the folder of this app, so only the admin can copy it");
+        }
+        if(!await pathExists(source)){
+            throw new Err(404, undefined, "File not found");
+        }
+
+        const dest = await this.directory(input.user, input.dest);
+        this.checkWritable(dest);
+        if(isInside(source, dest)){
+            throw new Err(400, undefined, "a folder can't be copied into itself");
+        }
+
+        await copy(source, dest, input.onProcess);
+        await input.report?.({ message: `${input.user.username} copied file: ${fileName(input.filePath)} to path: ${input.dest}`, ntype: "info" });
+    }
+
+    move = async (input: { user: User, filePath: string, dest: string, report?: Report }) =>{
+        const source = await this.entry(input.user, input.filePath);
+        this.checkRemovable(source);
+        if(!await pathExists(source)){
+            throw new Err(404, undefined, "File not found");
+        }
+
+        const dest = await this.directory(input.user, input.dest);
+        this.checkWritable(dest);
+        if(isInside(source, dest)){
+            throw new Err(400, undefined, "a folder can't be moved into itself");
+        }
+
+        await this.relocate(source, await freePath(dest, parse(source).base));
+        await input.report?.({ message: `${input.user.username} moved file: ${fileName(input.filePath)} to path: ${input.dest}`, ntype: "important" });
+    }
+
+    // A rename can't reach another drive, so there the files are copied, and removed once that has worked
+    private relocate = async (source: string, dest: string) =>{
         try{
-            console.log(`Checking if file exists at: ${path}`);
-            const absolutePath = relative ? join(this.homePath, path) : path;
+            await fsRename(source, dest);
+        }catch(error: any){
+            if(error?.code !== "EXDEV"){
+                throw error;
+            }
+            try{
+                await cp(source, dest, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+            }catch(error){
+                await rm(dest, { recursive: true, force: true }).catch((error)=> console.error("unable to clean up a failed move:", error));
+                throw error;
+            }
+            await rm(source, { recursive: true });
+        }
+    }
 
-            const file = Bun.file(absolutePath);
-            return await file.exists() || (await file.stat()).isDirectory();
-        }catch(error){
-            console.error(`Error checking if file exists at ${path}:`, error);
+    rename = async(input: { user: User, directory: string, fileName: string, newName: string, report?: Report }) =>{
+        const source = await this.resolveEntry(input.user, input.directory, input.fileName);
+        this.checkRemovable(source);
+        const dest = await this.resolveEntry(input.user, input.directory, input.newName);
+        if(!await pathExists(source)){
+            throw new Err(404, undefined, "File not found");
+        }
+
+        if(await pathExists(dest) && !await this.isSameEntry(source, dest)){
+            throw new Err(409, undefined, `${input.newName} already exists`);
+        }
+
+        await fsRename(source, dest);
+        await input.report?.({ message: `${input.user.username} renamed file: ${input.fileName} to ${input.newName}`, ntype: "important" });
+    }
+
+    // On Windows "photo.jpg" and "Photo.jpg" are the same file, so changing only the case is not a clash
+    private isSameEntry = async (first: string, second: string): Promise<boolean> =>{
+        if(first.toLowerCase() !== second.toLowerCase()){
             return false;
         }
+        const [a, b] = await Promise.all([lstat(first, { bigint: true }), lstat(second, { bigint: true })]);
+        return a.ino === b.ino && a.dev === b.dev;
     }
 
-    save = async (input: { user: User, path: string, file: File, report?: (fileReport: FileReport) =>void }) =>{
-        const absolutePath = join(this.homePath, input.path);
+    createDir = async(user: User, directory: string, name: string) =>{
+        checkName(name);
+        const parent = await this.directory(user, directory);
+        this.checkWritable(parent);
 
-        let finalPath = join(absolutePath, input.file.name);
-        let prefix = 1;
-        while(await this.fileExists(finalPath, false)){
-            const ext = input.file.name.split('.').pop()?.toLowerCase() ?? "unknown";
-            const name = input.file.name.replace(`.${ext}`, "");
-            finalPath = join(absolutePath, `${name}-${prefix}.${ext}`);
-            prefix += 1;
+        const dest = join(parent, name);
+        if(await pathExists(dest)){
+            throw new Err(409, undefined, `folder ${name} already exists`);
         }
-        
-        console.write(`final name is: ${finalPath}`);
-        await Bun.write(finalPath, input.file, { createPath: true }).catch((error)=>{
-            console.error(error);
-        }).then(()=>{
-            console.log(`finished saving file: ${input.file.name} to path: ${absolutePath}`);
-            if(input.report){
-                input.report({ message: `${input.user.username} uploaded file: ${input.file.name} to path: ${absolutePath}`, ntype: "info" });
-            }
-        });
+        return await mkdir(dest);
     }
 
-    initMovement = async (filePath: string, dest: string, process: (path: string, dest: string, isDir: boolean) => Promise<void>) =>{
-        const absoluteFilePath = join(this.homePath, filePath);
-        const absoluteDest = join(this.homePath, dest);
-        const fileName = filePath.replaceAll('\\', '/').split('/').pop()!;
-        
-        let destFilePath = join(absoluteDest, fileName);
-        let prefix = 1;
-        
-        const stats = statSync(absoluteFilePath);
-        if(stats.isFile()){
-            while(await Bun.file(destFilePath).exists()){
-                const ext = fileName.split('.').pop()?.toLowerCase() ?? "";
-                const name = fileName.replace(`.${ext}`, "");
-                destFilePath = join(absoluteDest, `${name}-${prefix}.${ext}`);
-        
-                prefix += 1;
-            }
-            await process(absoluteFilePath, destFilePath, false);
-        }else{
-            while(await Bun.file(destFilePath).exists()){
-                destFilePath = join(absoluteDest, `${fileName}-${prefix}`);
-                prefix += 1;
-            }
-            await process( absoluteFilePath, destFilePath , true);
-        }
-    }
-
-    copy = async (input: { user: User, filePath: string, dest: string, onProcess?: (progress: CopyProgressEvent)=>void, report?: (fileReport: FileReport) =>void }) =>{
-        const absoluteFilePath = join(this.homePath, input.filePath);
-        const absoluteDest = join(this.homePath, input.dest);
-
-        console.log(`file to copied:${absoluteFilePath}`);
-        console.log(`file destination:${absoluteDest}`);
-
-        await copy(absoluteFilePath, absoluteDest, input.onProcess).then(()=>{
-            if(input.report){
-                input.report({ message: `${input.user.username} copied file: ${fileName(input.filePath!)} to path: ${input.dest}`, ntype: "info" });
-            }
-        });
-    }
-
-    move = async (input: { user: User, filePath: string, dest: string, report?: (fileReport: FileReport) =>void }) =>{
-        await this.initMovement(input.filePath, input.dest, async(absoluteFilePath, absoluteDest) =>{
-            await fsRename(absoluteFilePath, absoluteDest);
-        }).then(()=>{
-            if(input.report){
-                input.report({ message: `${input.user.username} moved file: ${fileName(input.filePath!)} to path: ${input.dest}`, ntype: "important" });
-            }
-        });
-    }
-
-    rename = async(input: { user: User, directory: string, fileName: string, newName: string, report?: (fileReport: FileReport) =>void }) =>{
-        const absoluteFilePath = join(this.homePath, input.directory, input.fileName);
-        const absoluteDest = join(this.homePath, input.directory, input.newName);
-
-        return await fsRename(absoluteFilePath, absoluteDest).then(()=>{
-            if(input.report){
-                input.report({ message: `${input.user.username} remaned file: ${input.fileName} to ${input.newName}`, ntype: "important" });
-            }
-        });
-    }
-
-    createDir = async(directory: string, name: string) =>{
-        const absoluteDest = join(this.homePath, directory, name);
-        if(await this.fileExists(absoluteDest, false)){
-            throw new Error(`folder ${name} already exists in the ${directory.replaceAll("\\", "/").split("/").pop()} directory`);
-        }
-        return await mkdir(absoluteDest);
-    }
-
-    delete = async (input: { user: User, path: string, fileName: string, onProcess?: (event: DeletePregressEvent) => void, report?: (fileReport: FileReport) =>void }) =>{
-        const absolutePath = join(this.homePath, input.path);
-
-        let finalPath = join(absolutePath, input.fileName);
-        console.log(`trying to delete: ${finalPath}`);
-        if(await this.fileExists(finalPath, false)){
-            await deleteFile(finalPath, input.onProcess).then(()=>{
-                if(input.report){
-                    input.report({ message: `${input.user.username} deleted file: ${input.fileName}`, ntype: "important" });
-                }
-            });
-        }
-    }
-
-    libraries = async(): Promise<DirectoryFile[]> => {
-        const files: DirectoryFile[] = [];
-
-        for(const library of FilesRepository.Libraries){
-            const absolutePath = join(this.homePath, library);
-
-            const stats = statSync(absolutePath);
-
-            files.push({ name: library, path: absolutePath, size: stats.size, isDir: stats.isDirectory() })
+    delete = async (input: { user: User, path: string, fileName: string, onProcess?: (event: DeletePregressEvent) => void, report?: Report }) =>{
+        const path = await this.resolveEntry(input.user, input.path, input.fileName);
+        this.checkRemovable(path);
+        if(!await pathExists(path)){
+            throw new Err(404, undefined, "File not found");
         }
 
-        return files;
-    }
-
-    process = async(path: string, endpoint: string = "/files") =>{
-        console.log(`Request path: ${path}`);
-        if (path.includes('%20')) {
-            path = decodeURIComponent(path)
-        }
-        
-        try{
-            const filePath = path.replace(endpoint, "");
-            if(await this.fileExists(filePath)){
-                const absolutePath = this.filePath(filePath);
-                const stats = await stat(absolutePath);
-
-                return { filePath, stats };
-            }else{
-                return Promise.reject(`${filePath} not found`);
-            }
-        }catch(error){
-            return Promise.reject(error);
-        }
+        await deleteFile(path, input.onProcess);
+        await input.report?.({ message: `${input.user.username} deleted file: ${input.fileName}`, ntype: "important" });
     }
 
     static Libraries = [  "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"]

@@ -2,25 +2,17 @@ import { createContext, createEffect, createSignal, on, onMount, useContext, typ
 import type { Notification, Session, State, ThemePreference, UpdateProfileData, UserConfig } from "../../common";
 import { SystmeProvider, useSystem } from "./system";
 import { request } from "../../utils/util";
+import { applyTheme } from "../../utils/theme";
+import { showToast } from "../../utils/toast";
 import useWS from "../../utils/ws-hook";
-
-const initTheme = (): ThemePreference =>{
-    const savedTheme = localStorage.getItem('theme');
-    if(savedTheme){
-        return savedTheme as ThemePreference;
-    }
-
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const defaultTheme: ThemePreference = prefersDark ? 'dark' : 'light';
-    localStorage.setItem('theme', defaultTheme);
-    return defaultTheme;
-}
 
 interface UserContextType{
     sessionState: () => State<Session & { notifications: Notification[] }>;
     logout: () => void;
     toggleTheme: () => void;
     isDark: () => boolean;
+    // shows a saved change of the name or email, without loading the session again
+    updateProfile: (data: UpdateProfileData) => void;
     updateConfig: (config: Partial<UserConfig>) => Promise<void>
     markNotificationsAsSeen: (ids: string[]) => void;
     deleteNotification: (notificationId: string) => void;
@@ -29,14 +21,13 @@ interface UserContextType{
 const UserContext = createContext<UserContextType>();
 const UserContextProvider: ParentComponent = (props) => {
     const [state, setState] = createSignal<State<Session & { notifications: Notification[] }>>({ loading: true });
+    const [isDark, setIsDark] = createSignal(document.body.classList.contains("dark"));
     const { systemState } = useSystem();
     const { setMessageListener, send } = useWS('/api/notifications');
 
     const initializeTheme = (theme: ThemePreference) => {
-        const htmlElement = document.getElementsByTagName("body")[0];
-        if(htmlElement){
-            htmlElement.classList.add(theme);
-        }
+        applyTheme(theme);
+        setIsDark(theme === "dark");
     }
 
     const updateTheme = async (newTheme: ThemePreference) => {
@@ -44,7 +35,7 @@ const UserContextProvider: ParentComponent = (props) => {
             const response = await request({ url: "/api/user/theme", method: "PATCH", input: { theme: newTheme } });
             if (!response.isFirst) {
                 console.error(response.second.error);
-                alert(response.second.error.message);
+                showToast(response.second.error.message, "error");
             }
         }catch(error){
             console.error("Failed to update theme:", error);
@@ -85,7 +76,7 @@ const UserContextProvider: ParentComponent = (props) => {
                         });
                     }else{
                         console.error("Failed to delete notification:", message);
-                        alert(`Failed to delete notification: ${message.message}`);
+                        showToast(`The notification couldn't be deleted: ${message.message}`, "error");
                     }
                 }else if(message.operation === "seen"){
                     if(message.status === 200){
@@ -99,7 +90,7 @@ const UserContextProvider: ParentComponent = (props) => {
                         });
                     }else{
                         console.error("Failed to delete notification:", message);
-                        alert(`Failed to delete notification: ${message.message}`);
+                        showToast(`The notification couldn't be marked as read: ${message.message}`, "error");
                     }
                 }else if(message.operation === "notification"){
                     setState((init)=>{
@@ -126,26 +117,16 @@ const UserContextProvider: ParentComponent = (props) => {
             } catch (error) {
                 console.error("Error logging out:", error);
                 setState(init => ({ ...init, loading: false, error: "Failed to log out" }));
-                alert("Failed to log out");
+                showToast("You couldn't be logged out. Check your connection.", "error");
             }
         },
         toggleTheme: () => {
-            const htmlElement = document.getElementsByTagName("body")[0];
-            if(htmlElement){
-                if (htmlElement.classList.contains("dark")) {
-                    htmlElement.classList.replace('dark', 'light');
-                    updateTheme("light");
-                } else {
-                    htmlElement.classList.replace('light', 'dark');
-                    updateTheme("dark");
-                }
-            }
+            const theme = isDark() ? "light" : "dark";
+            initializeTheme(theme);
+            updateTheme(theme);
         },
-        isDark: () => {
-            const htmlElement = document.getElementsByTagName("body")[0]
-
-            return htmlElement!.classList.contains("dark");
-        },
+        isDark,
+        updateProfile: (data) => setState(init => ({ ...init, data: { ...init.data!, user: { ...init.data!.user, ...data } } })),
         updateConfig:  async (config: Partial<UserConfig>) => {
             try{
                 const result = await request({ url: "/api/user/config", method: "PATCH", input: config });
@@ -161,11 +142,11 @@ const UserContextProvider: ParentComponent = (props) => {
                     }
                 }else{
                     const response = result.second;
-                    alert(response.error.message);
+                    showToast(response.error.message, "error");
                 }
             }catch(error){
                 console.error(error);
-                alert("unable to update site configurations");
+                showToast("The setting couldn't be saved. Check your connection.", "error");
             }
         },
         markNotificationsAsSeen: (ids: string[]) => {

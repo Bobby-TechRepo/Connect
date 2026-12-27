@@ -2,8 +2,8 @@ import { createContext, createSignal, useContext, type ParentComponent } from "s
 import type { DirectoryFile } from "../../repositories/files_repository";
 
 type ContextMenuStatus = {
-    x?: string, y?: string,
-    show: "file" | "directory" | "settings" | "none",
+    x: number, y: number,
+    show: "file" | "directory" | "none",
 
     file?: DirectoryFile
 }
@@ -11,45 +11,30 @@ type ContextMenuStatus = {
 type ContextMenuType = {
     status: () => ContextMenuStatus,
     clear: () => void,
-    showFileContext: (event: PointerEvent, file: DirectoryFile) => void,
-    showDirectoryContext: (event: PointerEvent) => void
-    showSettings: () => void
+    showFileContext: (event: MouseEvent, file: DirectoryFile) => void,
+    showDirectoryContext: (event: MouseEvent) => void
 }
 
 const ContextMenuContext = createContext<ContextMenuType>();
 
 const ContextMenuProvider: ParentComponent = (props) =>{
-    const [status, setStatus] = createSignal<ContextMenuStatus>({ show: "none" });
+    const [status, setStatus] = createSignal<ContextMenuStatus>({ show: "none", x: 0, y: 0 });
 
-    const clear = () => {
-        setStatus({ show: "none"});
-        document.removeEventListener("click", clear);
+    const show = (event: MouseEvent, show: "file" | "directory", file?: DirectoryFile) =>{
+        event.preventDefault();
+        event.stopPropagation();
+
+        // a button pressed from the keyboard has no pointer position, so the menu opens next to it
+        const isKeyboard = event.clientX === 0 && event.clientY === 0;
+        const { left, bottom } = (event.target as Element).getBoundingClientRect();
+        setStatus({ show, file, x: isKeyboard ? left : event.clientX, y: isKeyboard ? bottom : event.clientY });
     }
 
     const contextMenuType: ContextMenuType = {
         status,
-        clear,
-        showFileContext: (event: PointerEvent, file: DirectoryFile) =>{
-            event.preventDefault();
-            event.stopPropagation();
-            
-            clear();
-            setStatus({ show: "file", x: `${event.pageX}px`, y: `${event.pageY}px`, file });
-            document.addEventListener("click", clear);
-        },
-        showDirectoryContext:(event: PointerEvent) =>{
-            event.preventDefault();
-            event.stopPropagation();
-
-            clear();
-            setStatus({ show: "directory", x: `${event.pageX}px`, y: `${event.pageY}px` });
-            document.addEventListener("click", clear);
-        },
-        showSettings: () => {
-            clear();
-            setStatus({ show: "settings" });
-            document.addEventListener("click", clear);
-        }
+        clear: () => setStatus({ show: "none", x: 0, y: 0 }),
+        showFileContext: (event, file) => show(event, "file", file),
+        showDirectoryContext: (event) => show(event, "directory")
     };
 
     return (

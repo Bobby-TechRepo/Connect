@@ -1,9 +1,3 @@
-const HorizontalLoading = () =>{
-    return (
-        <div class="horizontal-loader-container">
-            <div class="horizontal-loader-bar"></div>
-        </div>
-    );
-}
+const HorizontalLoading = () => <div class="loading-bar" role="progressbar" aria-label="Loading" />;
 
 export default HorizontalLoading;

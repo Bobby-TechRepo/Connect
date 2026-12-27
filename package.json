@@ -7,7 +7,9 @@
         "dev:client": "bun build.ts",
         "dev:sass": "sass --watch src/sass:public/css",
         "migrate": "bun x prisma migrate dev --name init",
-        "compile-rs": "cd file-handle && cargo build --release"
+        "compile-rs": "cd file-handle && cargo build --release",
+        "package": "bun release.ts",
+        "test": "bun test tests"
     },
     "dependencies": {
         "@elysiajs/cookie": "^0.8.0",
@@ -17,17 +19,18 @@
         "@motionone/solid": "^10.16.4",
         "@prisma/client": "6.14.0",
         "@solidjs/router": "^0.15.3",
-        "elysia": "latest",
+        "elysia": "1.3.8",
         "ffi-rs": "^1.3.0",
         "solid-js": "^1.9.7",
         "sqlite3": "^5.1.7"
     },
     "devDependencies": {
         "bun-types": "latest",
+        "concurrently": "^9.2.1",
         "esbuild": "^0.25.8",
         "esbuild-plugin-solid": "^0.6.0",
-        "concurrently": "^9.2.1",
-        "prisma": "6.14.0"
+        "prisma": "6.14.0",
+        "sass": "^2.3.0"
     },
     "module": "src/index.js"
 }

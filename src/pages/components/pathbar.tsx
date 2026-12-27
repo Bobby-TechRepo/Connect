@@ -1,50 +1,30 @@
-import { For, Match, Show, Switch } from "solid-js";
+import { For, Show } from "solid-js";
 import { useAppContext } from "../providers/app";
-import HomeIcon from "../vectors/home";
-
-const PathPart = (props: { part: string }) => {
-    return (
-        <span style={{ display: "flex", "flex-direction": "row", "align-items": "center", gap: "0.6rem", color: "inherit" }}>
-            <svg xmlns="http://www.w3.org/2000/svg" width={"0.8rem"} height={"0.8rem"} viewBox="0 0 1024 1024"><path fill="currentColor" d="M271.653 1023.192c-8.685 0-17.573-3.432-24.238-10.097c-13.33-13.33-13.33-35.144 0-48.474L703.67 508.163L254.08 58.573c-13.33-13.331-13.33-35.145 0-48.475s35.143-13.33 48.473 0L776.38 483.925c13.33 13.33 13.33 35.143 0 48.473l-480.492 480.694c-6.665 6.665-15.551 10.099-24.236 10.099z"></path></svg>
-            {props.part}
-        </span>
-    );
-}
+import Icon from "./icon";
+import { driveOf } from "../../utils/util";
 
 const PathBar = (props: { path: string }) => {
     const { goto } = useAppContext();
-    
-    const pathParts = () => props.path === "/" ? [""] : props.path.split('/');
 
-    const clicked = (index: number) =>{
-        const init = pathParts();
-
-        goto(`${init.slice(0, index + 1).reduce((prev, current)=> `${prev}/${current}`)}`);
-    }
-
-    const home = () => goto("/");
+    const parts = () => props.path.split("/").filter(part => part !== "");
+    const pathTo = (index: number) => `/${parts().slice(0, index + 1).join("/")}`;
 
     return (
-        <div class="pathbar">
-            <For each={pathParts()}>
-                {(part, index)=>{
-                    return <Switch fallback={ <PathPart part={part} /> }>
-                        <Match when={ part === ""}>
-                            <Show when={index() < pathParts().length - 1} fallback={ <HomeIcon size={"1.5rem"}/> }>
-                                <div class="pathLink" onClick={home}>
-                                    <HomeIcon size={"1.5rem"}/>
-                                </div>
-                            </Show>
-                        </Match>
-                        <Match when={index() < pathParts().length - 1}>
-                            <div class="pathLink" onclick={()=> clicked(index()) }>
-                                <PathPart part={part} />
-                            </div>
-                        </Match>
-                    </Switch>
-                }}
+        <nav class="pathbar" aria-label="Folder path">
+            <Show when={!driveOf(props.path)} fallback={<Icon name="drive" size={16} />}>
+                <button type="button" class="path-link" onClick={()=> goto("/")}><Icon name="home" size={16} /><span>Home</span></button>
+            </Show>
+            <For each={parts()}>
+                {(part, index)=> (
+                    <>
+                        <Show when={index() > 0 || !driveOf(props.path)}><Icon name="chevronRight" size={14} /></Show>
+                        <Show when={index() < parts().length - 1} fallback={<span class="path-current" aria-current="page">{part}</span>}>
+                            <button type="button" class="path-link" onClick={()=> goto(pathTo(index()))}>{part}</button>
+                        </Show>
+                    </>
+                )}
             </For>
-        </div>
+        </nav>
     );
 }
 

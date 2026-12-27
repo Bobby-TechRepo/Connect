@@ -1,0 +1,23 @@
+CONNECT
+
+1. Move this folder to where it should stay, outside Desktop, Documents and
+   Downloads. Your accounts will be kept in it.
+
+2. Copy .env-sample to a new file named .env, open it in a text editor and set
+   ADMIN_PASSWORD.
+
+3. Start connect.exe on Windows, or ./connect on Linux. Keep its window open
+   for as long as you use Connect.
+
+4. Open http://localhost:3000 and sign in as admin@connect.com with the
+   password from step 2. From another device, use the address of this computer
+   instead of localhost.
+
+On Windows, a warning about an unknown publisher can appear, because the
+program isn't signed.
+
+To update, stop Connect and extract the new version over this folder. Your
+.env file and dev.db (accounts and settings) are kept.
+
+Don't share this folder once you've used it: .env, .jwt-secret and dev.db hold
+your passwords and accounts.

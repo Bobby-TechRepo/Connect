@@ -1,61 +1,42 @@
 import { Show, type Component } from "solid-js";
-import { isVideoOrAudio } from "../../utils/util";
+import { encodePath, isVideoOrAudio } from "../../utils/util";
 import { useAppContext } from "../providers/app";
-import { useUserContext } from "../providers/user";
 import type { DirectoryFile } from "../../repositories/files_repository";
-import { useSystem } from "../providers/system";
+import { useAccess } from "../../utils/access-hook";
+import Menu, { MenuItem, MenuSeparator } from "./menu";
 
 interface FileContextMenuProps{
-    x?: string, y?: string,
-    file?: DirectoryFile
+    x: number, y: number,
+    file: DirectoryFile,
+    close: () => void
 }
 
 const FileContextMenu: Component<FileContextMenuProps> = (props) =>{
-    const { sessionState } = useUserContext();
-    const { systemState } = useSystem();
+    const { canWrite, canDownload } = useAccess();
     const { goto, stream, deleteFile, appState, saveClipboard, paste } = useAppContext();
     
-    const download = () =>{
-        console.log(props.file?.path);
-        window.location.href = `/download${props.file?.path.replaceAll("\\", "/")}`;
-    }
-
-    const open = () => {
-        if(props.file?.isDir){
-            goto(props.file!.path);
-        }else{
-            stream(props.file!.name);
-        }
-    }
-
-    const deleteSelf = () => deleteFile(props.file!.name);
-    const copy = () => saveClipboard({ file: props.file!, command: "copy" });
-    const move = () => saveClipboard({ file: props.file!, command: "move" });
-    const pasteInto = () => paste(props.file);
+    const download = () =>{ window.location.href = `/download${encodePath(props.file.path)}`; }
+    const open = () => props.file.isDir ? goto(props.file.path) : stream(props.file.name);
 
     return (
-        <div id="file-context-menu" style={{ left: props.x, top: props.y }}>
-            <ul>
-                <Show when={props.file?.isDir || isVideoOrAudio(props.file?.name ?? "")}>
-                    <li class="menu-item" id="menu-open" onClick={open}>Open</li>
+        <Menu x={props.x} y={props.y} label={`Actions for ${props.file.name}`} close={props.close}>
+            <div class="menu-header"><strong>{props.file.name}</strong></div>
+            <Show when={props.file.isDir || isVideoOrAudio(props.file.name)}>
+                <MenuItem id="menu-open" icon={props.file.isDir ? "folder" : "play"} label={props.file.isDir ? "Open" : "Play"} onSelect={open} />
+            </Show>
+            <Show when={!props.file.isDir && canDownload()}>
+                <MenuItem id="menu-download" icon="download" label="Download" onSelect={download} />
+            </Show>
+            <Show when={canWrite()}>
+                <MenuItem id="menu-copy" icon="copy" label="Copy" onSelect={()=> saveClipboard({ file: props.file, command: "copy" })} />
+                <MenuItem id="menu-cut" icon="folderMove" label="Move" onSelect={()=> saveClipboard({ file: props.file, command: "move" })} />
+                <Show when={appState().clipboard && props.file.isDir}>
+                    <MenuItem id="menu-paste" icon="paste" label="Paste into folder" onSelect={()=> paste(props.file)} />
                 </Show>
-                <Show when={!props.file?.isDir && (sessionState().data?.user.role !== "guest" || systemState().data?.allowGuestDownload)}>
-                    <li class="menu-item" id="menu-download" onClick={download}>Download</li>
-                </Show>
-                <Show when={sessionState().data?.user.accessLevel === "read-write"}>
-                    <li class="menu-separator" style={{ "border-top": "1px solid #eee", height: "1px" }}></li>
-                    <li class="menu-item" id="menu-copy" onClick={copy}>Copy</li>
-                    <li class="menu-item" id="menu-cut" onClick={move}>Move</li>
-                </Show>
-                <Show when={appState().clipboard && props.file?.isDir}>
-                    <li class="menu-item" id="menu-paste" onClick={pasteInto}>Paste</li>
-                </Show>
-                <Show when={sessionState().data?.user.accessLevel === "read-write"}>
-                    <li class="menu-separator" style={{ "border-top": "1px solid #eee", height: "1px" }}></li>
-                    <li class="menu-item" id="menu-delete" onClick={deleteSelf}>Delete</li>
-                </Show>
-            </ul>
-        </div>
+                <MenuSeparator />
+                <MenuItem id="menu-delete" icon="trash" label="Delete" danger onSelect={()=> deleteFile(props.file.name)} />
+            </Show>
+        </Menu>
     );
 }
 

@@ -1,14 +1,14 @@
-import { onMount, type Component } from "solid-js";
+import type { Component } from "solid-js";
 
 interface LoadingProps{
     message?: string
 }
 
-const Loading: Component<LoadingProps> = ({ message }) =>{
+const Loading: Component<LoadingProps> = (props) =>{
     return (
-        <div class="loading">
-            <canvas id="dotLottie-canvas"></canvas>
-            <div>{message ?? "Laoding, please wait..."}</div>
+        <div class="state" role="status">
+            <span class="spinner spinner-large" />
+            <p>{props.message ?? "Loading, please wait..."}</p>
         </div>
     );
 }

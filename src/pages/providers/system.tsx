@@ -1,6 +1,7 @@
 import {createContext, useContext, type ParentComponent, onMount, createSignal} from "solid-js";
 import type { SiteConfig, SiteConfigUpdate, State } from "../../common";
 import { request } from "../../utils/util";
+import { showToast } from "../../utils/toast";
 
 interface SystemContextType {
     systemState: () => State<SiteConfig>,
@@ -47,11 +48,11 @@ const SystmeProvider: ParentComponent = (props) => {
                 }else{
                     const response = result.second;
                     console.error(response.error);
-                    alert(response.error.message);
+                    showToast(response.error.message, "error");
                 }
             }catch(error){
                 console.error(error);
-                alert("unable to update site configurations");
+                showToast("The setting couldn't be saved. Check your connection.", "error");
             }
         }
     };

@@ -1,112 +1,115 @@
-@use "common" as common;
+@use "breakpoints" as *;
 
-.custom-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 1rem;
-  background: var(--md-sys-color-background);
-  color: var(--md-sys-color-on-background);
-  min-width: 800px;
-  max-width: 100%;
+// Always dark, whatever the theme, so nothing around the picture competes with it
+.player {
+    --text: #f3f5f8;
+    --text-soft: #c5ccd7;
+    --surface-hover: rgba(255, 255, 255, 0.16);
 
-  border-top-left-radius: 20px;
-  border-top-right-radius: 20px;
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    background: #0b0d11;
 }
 
-.video {
+// the playlist opened from here keeps the theme
+.light .player .panel { --text: #18202c; --text-soft: #566275; --surface-hover: #eef1f6; }
+.dark .player .panel { --text-soft: #a3afbf; --surface-hover: #252d39; }
+
+.player-video {
+    display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
 }
 
-@mixin overlay{
-    position: fixed;
-    bottom: 0;
-    top: common.$topbar-height;
-    left: common.$side-bar-width;
+.player-header, .player-controls {
+    position: absolute;
     right: 0;
+    left: 0;
+    transition: opacity 0.2s;
 }
 
-.controls {
-    @include overlay();
-
-    background: linear-gradient(to top, rgba(0,0,0, 0.8), rgba(0,0,0, 0.3));
+.player-header {
+    top: 0;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    transition: opacity 0.3s ease;
-    justify-content: space-between;
-    h4, p{
-      color: white;
+    gap: 0.25rem;
+    padding: 0.625rem 0.75rem 2rem;
+    background: linear-gradient(to bottom, rgba(8, 10, 14, 0.8), transparent);
+
+    h1 {
+        flex: 1;
+        overflow: hidden;
+        font-size: 1rem;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 }
 
-.time-display{
-  font-size: 12px;
-  font-weight: 300;
+.player-controls {
+    bottom: 0;
+    padding: 2.5rem 1.25rem calc(0.625rem + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, rgba(8, 10, 14, 0.85), transparent);
+
+    @include phone { padding-inline: 0.75rem; }
 }
 
-.seek-bar {
-  flex-grow: 1;
+.player-idle {
+    cursor: none;
+    .player-header, .player-controls { opacity: 0; pointer-events: none; }
 }
 
-button {
-  background: none;
-  border: none;
-  color: white;
-  cursor: pointer;
+.player-buttons {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
 }
 
-.slider {
-  --filled-color: #ff0000; /* Red highlight color */
-  --unfilled-color: #ddd;
-  --track-height: 2px;
-
-  -webkit-appearance: none; /* Remove default styling for WebKit browsers */
-  appearance: none; /* Remove default styling for modern browsers */
-  height: var(--track-height); /* Set the desired height */
-  //background: #ddd; /* Track color */
-  border-radius: 5px; /* Rounded corners for the track */
-  outline: none; /* Remove focus outline */
-  background: linear-gradient(
-    to right,
-    var(--filled-color) 0%,
-    var(--filled-color) var(--progress, 0%),
-    var(--unfilled-color) var(--progress, 0%),
-    var(--unfilled-color) 100%
-  );
+.player-time {
+    flex: 1;
+    padding-left: 0.375rem;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
 }
 
-.slider::-webkit-slider-thumb {
-  -webkit-appearance: none; /* Remove default thumb styling for WebKit browsers */
-  appearance: none;
-  width: 10px; /* Thumb width */
-  height: 10px; /* Thumb height */
-  background: var(--filled-color); /* Thumb color */
-  border-radius: 50%; /* Make the thumb circular */
-  cursor: pointer; /* Change cursor to pointer */
+.player-error {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    background: #0b0d11;
 }
 
-.slider::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
-  background: var(--filled-color);
-  border-radius: 50%;
-  cursor: pointer;
+.range {
+    height: 24px;
+    background: transparent;
+    appearance: none;
+    cursor: pointer;
+
+    &::-webkit-slider-runnable-track {
+        height: 4px;
+        border-radius: 2px;
+        background: linear-gradient(to right, #8db8f5 var(--progress), rgba(255, 255, 255, 0.35) var(--progress));
+    }
+    &::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.35); }
+    &::-moz-range-progress { height: 4px; border-radius: 2px; background: #8db8f5; }
+
+    &::-webkit-slider-thumb {
+        width: 14px;
+        height: 14px;
+        margin-top: -5px;
+        border-radius: 50%;
+        background: white;
+        appearance: none;
+    }
+    &::-moz-range-thumb { width: 14px; height: 14px; border: none; border-radius: 50%; background: white; }
 }
 
-.mediaList {
-  position: fixed;
-  top: common.$topbar-height;
-  right: 0;
-  bottom: 0;
-  width: 400px;
-  background: var(--md-sys-color-surface-container-lowest);
-  box-shadow: -2px 0 10px rgba(0, 0, 0, 0.1);
-  z-index: 20;
+.player-seek { display: block; width: 100%; }
 
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
+.player-volume {
+    width: 96px;
+    @include phone { display: none; }
 }
