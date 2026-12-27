@@ -90,7 +90,7 @@ export interface SiteConfigUpdate{
 export type DriveType = "local" | "removable" | "network" | "disc";
 
 export interface Drive{
-    letter: string // such as "D:"
+    letter: string // such as "D:", or "/" on Linux
     label: string
     type: DriveType
     fileSystem: string
@@ -98,6 +98,11 @@ export interface Drive{
     // in bytes
     total: number
     free: number
+}
+
+// A drive as someone sees it, with the folder it opens for them
+export interface OpenableDrive extends Drive{
+    path: string
 }
 
 export interface State<T>{

@@ -25,7 +25,7 @@ Connect runs on the computer that holds your files. The people you allow sign in
 ## What it does
 
 - **Files:** browse in a grid or a list, filter, upload, download, create folders, copy, move and delete. Copying and deleting show their progress live.
-- **Drives:** on Windows, the admin can open every available drive and see its size, free space, type and file system.
+- **Drives:** on Windows, the admin can open every available drive and see its size, free space, type and file system. Everyone else sees only the main drive, which takes them straight to the home folder.
 - **Media player:** play video and audio in the browser, with a playlist of the folder.
 - **Accounts:** invite people with a link, and choose who can only view and who can edit. Guests can register themselves if you allow it.
 - **Notifications:** the admin is told when someone else uploads, copies, moves or deletes a file.
@@ -193,7 +193,7 @@ Guest registration, guest downloads and maintenance mode are switched in the app
 | Role | Can do |
 | --- | --- |
 | Admin | Everything, including managing users and settings, and opening drives |
-| User | View the whole home folder. Change files too, with "View and edit" access |
+| User | View the whole home folder, also by clicking the main drive. Change files too, with "View and edit" access |
 | Guest | View the Desktop, Documents, Downloads, Music, Pictures and Videos folders. Can play media, but only opens or downloads other files if guest downloads are on |
 
 When the admin adds a user, Connect shows an invite link to send them, where they choose their password. It works once and expires after 3 days. "New invite link" in the user's details makes another one.
@@ -201,8 +201,9 @@ When the admin adds a user, Connect shows an invite link to send them, where the
 ## Security
 
 - Every path is checked on the server, so nobody gets out of the home folder. Only the admin can open drives.
-- Nothing can be changed in the Windows, Program Files and ProgramData folders. The home folder and the folder of this app can't be moved, renamed or deleted.
-- Only the admin can open the folder Connect runs from, because it holds the database and `.env`.
+- Nothing can be changed in the Windows, Program Files and ProgramData folders. The home folder can't be moved, renamed or deleted.
+- Only the admin sees files and folders whose name starts with a dot. Users and guests can't open or change them, or give something such a name.
+- Nobody can see, open, copy or change the folder Connect runs from through Connect, not even the admin, because it holds the database and `.env`. Folders around it can't be copied, moved, renamed or deleted either. A second copy of Connect in another folder isn't covered.
 - Passwords are stored as Argon2 hashes, and repeated sign-in attempts are blocked for 15 minutes.
 
 **Before you make Connect reachable from the internet:**
