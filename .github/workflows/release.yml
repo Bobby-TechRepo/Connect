@@ -1,0 +1,67 @@
+# Builds Connect for Windows and Linux.
+# Push a tag such as v1.1.0 to publish a release. Run it by hand from the Actions tab to only get the builds.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { name: windows, os: windows-2025, archive: connect-windows-x64.zip }
+          - { name: linux, os: ubuntu-24.04, archive: connect-linux-x64.tar.gz }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run package
+
+      # Also starts the packaged program, signs in and copies a file
+      - run: bun run test
+
+      - name: Compress (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist/connect -DestinationPath ${{ matrix.archive }}
+
+      # tar keeps the permission to run the program
+      - name: Compress (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf ${{ matrix.archive }} -C dist connect
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: connect-${{ matrix.name }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: builds
+          merge-multiple: true
+
+      - run: gh release create "$TAG" builds/* --repo "$GITHUB_REPOSITORY" --title "Connect $TAG" --generate-notes --verify-tag
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
