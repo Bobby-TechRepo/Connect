@@ -8,7 +8,7 @@ import { LoginLimiter } from "../src/utils/login-limiter";
 let base: string, root: string;
 
 beforeAll(()=>{
-    base = realpathSync(mkdtempSync(join(tmpdir(), "connect-paths-")));
+    base = realpathSync.native(mkdtempSync(join(tmpdir(), "connect-paths-")));
     root = join(base, "home");
     mkdirSync(join(root, "Documents"), { recursive: true });
     mkdirSync(join(base, "outside"));

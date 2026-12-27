@@ -1,3 +1,4 @@
+import { realpathSync } from "fs";
 import { lstat, realpath } from "fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "path";
 import { Err } from "./error";
@@ -34,6 +35,27 @@ export const checkName = (name: string): string =>{
         throw new Err(400, undefined, `invalid file name: ${name}`);
     }
     return name;
+}
+
+// A folder can have several spellings: through a link, or on Windows with a short name like PROGRA~1.
+// Paths have to be in their real form before isInside can compare them.
+export const realFolder = (path: string): string =>{
+    try{
+        return realpathSync.native(path);
+    }catch(error){
+        if(isMissing(error)){
+            return path;
+        }
+        throw error;
+    }
+}
+
+// The real form of what an entry names. A link stands for itself, not for its target.
+export const realEntry = async (path: string): Promise<string> =>{
+    if(!await pathExists(path) || (await lstat(path)).isSymbolicLink()){
+        return path;
+    }
+    return await realpath(path);
 }
 
 export const isInside = (parent: string, child: string): boolean =>{
