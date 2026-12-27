@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { Role, User } from "../src/common";
@@ -60,6 +60,49 @@ test("only the admin can reach the folder of this app", async ()=>{
     expect((await repository.get(admin, "/Apps/connect")).name).toBe("connect");
     rmSync(join(homePath, "Apps"), { recursive: true });
 });
+
+// A folder inside the home folder that this app runs from, and the refusals for everyone but the admin
+const expectProtected = async (repository: FilesRepository, parent: string, name: string) =>{
+    const user = as("user");
+    const attempts = [
+        () => repository.get(user, `${parent}/${name}`),
+        () => repository.delete({ user, path: parent, fileName: name }),
+        () => repository.move({ user, filePath: `${parent}/${name}`, dest: "/Documents" }),
+        () => repository.rename({ user, directory: parent, fileName: name, newName: "x" }),
+        () => repository.delete({ user: admin, path: parent, fileName: name })
+    ];
+    for(const attempt of attempts){
+        expect(await attempt().then(() => "allowed", error => error.code)).toBe(403);
+    }
+}
+
+test("folders are protected when they are set up through a link", async ()=>{
+    const real = join(base, "linked/real");
+    const link = join(base, "linked/link");
+    mkdirSync(join(real, "Documents"), { recursive: true });
+    mkdirSync(join(real, "app"));
+    mkdirSync(join(real, "system/inner"), { recursive: true });
+    symlinkSync(real, link, "junction");
+
+    const repository = new FilesRepository({ homePath: link, appPath: join(link, "app"), systemPaths: [join(link, "system")] });
+    await expectProtected(repository, "", "app");
+    await expect(repository.delete({ user: admin, path: "/system", fileName: "inner" })).rejects.toThrow("system folders");
+});
+
+test.if(process.platform === "win32")("folders are protected when they are named by their short Windows name", async ()=>{
+    const homePath = join(base, "short");
+    const appPath = join(homePath, "connect application");
+    mkdirSync(join(homePath, "Documents"), { recursive: true });
+    mkdirSync(appPath);
+
+    const script = "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:FOLDER).ShortName";
+    const shortName = Bun.spawnSync(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, FOLDER: appPath } }).stdout.toString().trim();
+    // Short names can be turned off for a drive
+    if(shortName && existsSync(join(homePath, shortName))){
+        await expectProtected(new FilesRepository({ homePath, appPath, systemPaths: [] }), "", shortName);
+    }
+    expect(existsSync(appPath)).toBe(true);
+}, 20_000);
 
 test("a drive path is told apart from a path in the home folder", ()=>{
     expect(splitDrivePath("/D:")).toEqual({ letter: "D:", rest: "" });

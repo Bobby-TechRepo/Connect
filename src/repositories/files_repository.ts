@@ -1,11 +1,10 @@
-import { realpathSync } from "fs";
 import { homedir } from "os";
 import { join, parse, posix } from "path";
 import { cp, lstat, mkdir, readdir, realpath, rename as fsRename, rm, stat } from 'fs/promises';
 import { copy, deleteFile, type CopyProgressEvent, type DeletePregressEvent } from "../utils/file-handle_bridge";
 import type { FileReport, User } from "../common";
 import { Err } from "../utils/error";
-import { checkName, isInside, pathExists, resolveEntry, resolveInside, splitPath } from "../utils/safe-path";
+import { checkName, isInside, pathExists, realEntry, realFolder, resolveEntry, resolveInside, splitPath } from "../utils/safe-path";
 import { driveRoot, splitDrivePath } from "../utils/drives";
 import { fileName } from "../utils/util";
 
@@ -58,10 +57,11 @@ class FilesRepository{
     private appPath: string;
 
     constructor(options: Options = {}){
-        this.homePath = options.homePath ?? homedir();
+        this.homePath = realFolder(options.homePath ?? homedir());
         this.driveRoot = options.driveRoot ?? driveRoot;
-        this.systemPaths = options.systemPaths ?? [SystemRoot, ProgramFiles, ProgramFilesX86, ProgramData].filter(path => path !== undefined);
-        this.appPath = realpathSync(options.appPath ?? process.cwd());
+        const systemPaths = options.systemPaths ?? [SystemRoot, ProgramFiles, ProgramFilesX86, ProgramData].filter(path => path !== undefined);
+        this.systemPaths = systemPaths.map(realFolder);
+        this.appPath = realFolder(options.appPath ?? process.cwd());
     }
 
     // Everyone starts in the home folder, only the admin can leave it for a drive
@@ -82,8 +82,8 @@ class FilesRepository{
     }
 
     // The folder of this app holds its passwords and database, and it can be inside the home folder
-    private checkPrivate = (user: User, path: string): string =>{
-        if(user.role !== "admin" && isInside(this.appPath, path)){
+    private checkPrivate = async (user: User, path: string): Promise<string> =>{
+        if(user.role !== "admin" && isInside(this.appPath, await realEntry(path))){
             throw new Err(403, undefined, "only the admin can open this folder");
         }
         return path;
@@ -91,12 +91,12 @@ class FilesRepository{
 
     private resolve = async (user: User, input: string): Promise<string> =>{
         const { root, path } = await this.locate(user, input);
-        return this.checkPrivate(user, await resolveInside(root, path));
+        return await this.checkPrivate(user, await resolveInside(root, path));
     }
 
     private resolveEntry = async (user: User, directory: string, name: string): Promise<string> =>{
         const { root, path } = await this.locate(user, directory);
-        return this.checkPrivate(user, await resolveEntry(root, path, name));
+        return await this.checkPrivate(user, await resolveEntry(root, path, name));
     }
 
     // Splits a path into the folder and the name of the file or folder it points to
@@ -107,7 +107,7 @@ class FilesRepository{
         if(!name){
             throw new Err(400, undefined, `${drive ? "a drive" : "the home folder"} can't be changed`);
         }
-        return this.checkPrivate(user, await resolveEntry(root, names.join("/"), name));
+        return await this.checkPrivate(user, await resolveEntry(root, names.join("/"), name));
     }
 
     private checkWritable = (directory: string) =>{
@@ -117,7 +117,8 @@ class FilesRepository{
     }
 
     // Moving, renaming or deleting one of these, or a folder around it, would break this computer or this app
-    private checkRemovable = (path: string) =>{
+    private checkRemovable = async (entry: string) =>{
+        const path = await realEntry(entry);
         this.checkWritable(path);
         if([...this.systemPaths, this.homePath, this.appPath].some(kept => isInside(path, kept))){
             throw new Err(403, undefined, "this folder is needed by the system or by this app, so it can't be moved, renamed or deleted");
@@ -189,13 +190,14 @@ class FilesRepository{
 
     // Finds a file that the user is about to preview or download
     open = async (user: User, path: string) =>{
+        const { path: inner } = await this.locate(user, path);
         const absolutePath = await this.resolve(user, path);
         await this.checkGuest(user, absolutePath);
 
         if(!await pathExists(absolutePath) || !(await stat(absolutePath)).isFile()){
             throw new Err(404, undefined, "File not found");
         }
-        return { file: Bun.file(absolutePath), name: splitPath(path).pop()! };
+        return { file: Bun.file(absolutePath), name: splitPath(inner).pop()! };
     }
 
     save = async (input: { user: User, path: string, file: File, report?: Report }) =>{
@@ -215,7 +217,7 @@ class FilesRepository{
             throw new Err(400, undefined, `${drive ? "a whole drive" : "the home folder"} can't be copied`);
         }
 
-        const source = this.checkPrivate(input.user, await resolveInside(root, path));
+        const source = await this.checkPrivate(input.user, await resolveInside(root, path));
         if(input.user.role !== "admin" && isInside(source, this.appPath)){
             throw new Err(403, undefined, "this folder contains the folder of this app, so only the admin can copy it");
         }
@@ -235,7 +237,7 @@ class FilesRepository{
 
     move = async (input: { user: User, filePath: string, dest: string, report?: Report }) =>{
         const source = await this.entry(input.user, input.filePath);
-        this.checkRemovable(source);
+        await this.checkRemovable(source);
         if(!await pathExists(source)){
             throw new Err(404, undefined, "File not found");
         }
@@ -270,7 +272,7 @@ class FilesRepository{
 
     rename = async(input: { user: User, directory: string, fileName: string, newName: string, report?: Report }) =>{
         const source = await this.resolveEntry(input.user, input.directory, input.fileName);
-        this.checkRemovable(source);
+        await this.checkRemovable(source);
         const dest = await this.resolveEntry(input.user, input.directory, input.newName);
         if(!await pathExists(source)){
             throw new Err(404, undefined, "File not found");
@@ -307,7 +309,7 @@ class FilesRepository{
 
     delete = async (input: { user: User, path: string, fileName: string, onProcess?: (event: DeletePregressEvent) => void, report?: Report }) =>{
         const path = await this.resolveEntry(input.user, input.path, input.fileName);
-        this.checkRemovable(path);
+        await this.checkRemovable(path);
         if(!await pathExists(path)){
             throw new Err(404, undefined, "File not found");
         }
