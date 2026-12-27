@@ -115,7 +115,7 @@ packaged("the native module copies files", async ()=>{
     expect(readFileSync(join(home, "Downloads", "a.txt"), "utf8")).toBe("a");
 });
 
-packaged("accounts are kept after a restart, and only the admin can open the program's folder", async ()=>{
+packaged("accounts are kept after a restart, and nobody can open the program's folder", async ()=>{
     const guest = cookieOf(await post("/auth/register", { email: "guest@test.com", username: "guest", password: "guest-pass" }));
     await stop();
     await start();
@@ -124,5 +124,9 @@ packaged("accounts are kept after a restart, and only the admin can open the pro
     expect(await status("/api/Downloads", guest)).toBe(200);
     expect(await status("/api/Downloads/connect%20app", guest)).toBe(403);
     const admin = cookieOf(await post("/auth/login", { email: "admin@connect.com", password: "right-pass" }));
-    expect(await status("/api/Downloads/connect%20app", admin)).toBe(200);
+    for(const path of ["/api/Downloads/connect%20app", "/files/Downloads/connect%20app/.env", "/download/Downloads/connect%20app/.env", "/download/Downloads/connect%20app/dev.db"]){
+        expect(await status(path, admin)).toBe(403);
+    }
+    const listing = await (await fetch(`${URL_BASE}/api/Downloads`, { headers: { cookie: admin } })).text();
+    expect(listing).not.toContain("connect app");
 });

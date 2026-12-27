@@ -1,6 +1,6 @@
 // Has to be the first import of the server: other modules read the environment and the current folder as they load.
 import { existsSync, readFileSync } from "fs";
-import { dirname, join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
 import { parseEnv } from "util";
 
 // Set by release.ts when it compiles Connect into a program
@@ -28,6 +28,13 @@ if(isPackaged){
     }
     process.env.DATABASE_URL = absoluteDatabase(process.env.DATABASE_URL || "file:./dev.db");
     process.env.PRISMA_QUERY_ENGINE_LIBRARY = resolve("lib/query_engine.node");
+}
+
+// The folder that nobody can open through Connect, because it holds .env and the database.
+// A program that is still where release.ts built it is inside the project, which has a .env of its own.
+export const privateFolder = (folder: string): string =>{
+    const project = resolve(folder, "../..");
+    return basename(dirname(folder)) === "dist" && existsSync(join(project, "release.ts")) ? project : folder;
 }
 
 const library = process.platform === "win32" ? "file_handle.dll" : "libfile_handle.so";

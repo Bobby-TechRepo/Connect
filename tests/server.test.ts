@@ -137,6 +137,17 @@ test("passwords are hashed and never logged", async ()=>{
     expect(readFileSync(join(base, "server.log"), "utf8")).not.toContain("guest-pass");
 });
 
+test("the main drive is shown to everyone who is signed in", async ()=>{
+    expect((await call("GET", "/drives")).status).toBe(401);
+    for(const cookie of [guest, user]){
+        const { status, data } = await call("GET", "/drives", cookie);
+        expect(status).toBe(200);
+        expect(data).toHaveLength(1);
+        expect(data[0].path).toBe("/");
+        expect(data[0].total).toBeGreaterThan(data[0].free);
+    }
+});
+
 test("no operation can leave the home folder", async ()=>{
     write("Documents/mine.txt", "mine");
     const up = "/../outside";

@@ -1,10 +1,11 @@
 import { homedir } from "os";
-import { join, parse, posix } from "path";
+import { join, parse, posix, relative, sep } from "path";
 import { cp, lstat, mkdir, readdir, realpath, rename as fsRename, rm, stat } from 'fs/promises';
 import { copy, deleteFile, type CopyProgressEvent, type DeletePregressEvent } from "../utils/file-handle_bridge";
 import type { FileReport, User } from "../common";
 import { Err } from "../utils/error";
 import { checkName, isInside, pathExists, realEntry, realFolder, resolveEntry, resolveInside, splitPath } from "../utils/safe-path";
+import { privateFolder } from "../utils/app";
 import { driveRoot, splitDrivePath } from "../utils/drives";
 import { fileName } from "../utils/util";
 
@@ -61,7 +62,7 @@ class FilesRepository{
         this.driveRoot = options.driveRoot ?? driveRoot;
         const systemPaths = options.systemPaths ?? [SystemRoot, ProgramFiles, ProgramFilesX86, ProgramData].filter(path => path !== undefined);
         this.systemPaths = systemPaths.map(realFolder);
-        this.appPath = realFolder(options.appPath ?? process.cwd());
+        this.appPath = realFolder(options.appPath ?? privateFolder(process.cwd()));
     }
 
     // Everyone starts in the home folder, only the admin can leave it for a drive
@@ -81,11 +82,21 @@ class FilesRepository{
         return { root, path: target.rest, drive: target.letter };
     }
 
-    // The folder of this app holds its passwords and database, and it can be inside the home folder
-    private checkPrivate = async (user: User, path: string): Promise<string> =>{
-        if(user.role !== "admin" && isInside(this.appPath, await realEntry(path))){
-            throw new Err(403, undefined, "only the admin can open this folder");
+    // Names that start with a dot often hold settings and keys. Only the admin can see and use them.
+    private checkHidden = (user: User, name: string) =>{
+        if(user.role !== "admin" && isHidden(name)){
+            throw new Err(403, undefined, "names that start with a dot are only for the admin");
         }
+    }
+
+    // The folder of this app holds its passwords and database, so nobody can reach it from here, not even the admin
+    private checkPrivate = async (user: User, path: string): Promise<string> =>{
+        const real = await realEntry(path);
+        if(isInside(this.appPath, real)){
+            throw new Err(403, undefined, "the folder of this app can't be opened or changed from here");
+        }
+        // The real path is used, because a link or a short Windows name can lead to a hidden folder without the dot
+        relative(this.homePath, real).split(sep).forEach(name => this.checkHidden(user, name));
         return path;
     }
 
@@ -153,24 +164,29 @@ class FilesRepository{
         const directory = await this.directory(user, path);
         const isDrive = path === `/${drive}`;
 
+        const isShown = (name: string) => user.role === "admin" || !isHidden(name);
+
         let names: string[];
         if(user.role === "guest" && path === "/"){
             names = FilesRepository.Libraries;
         }else{
             await this.checkGuest(user, directory);
-            names = (await readdir(directory)).filter(name => !isHidden(name) && !(isDrive && isSystemEntry(name)));
+            names = (await readdir(directory)).filter(name => isShown(name) && !(isDrive && isSystemEntry(name)));
         }
 
         const folders: DirectoryFile[] = [];
         const files: DirectoryFile[] = [];
         for(const name of names){
             const absolutePath = join(directory, name);
+            if(absolutePath === this.appPath){
+                continue;
+            }
             const filePath = posix.join(path, name);
             try {
                 const stats = await stat(absolutePath);
 
                 if(stats.isDirectory()){
-                    const children = (await readdir(absolutePath, { withFileTypes: true })).filter(child => !isHidden(child.name));
+                    const children = (await readdir(absolutePath, { withFileTypes: true })).filter(child => isShown(child.name));
                     const folderCount = children.filter(child => child.isDirectory()).length;
 
                     folders.push({ name, path: filePath, fileCount: children.length - folderCount, folderCount, isDir: true });
@@ -203,6 +219,7 @@ class FilesRepository{
     save = async (input: { user: User, path: string, file: File, report?: Report }) =>{
         const directory = await this.directory(input.user, input.path);
         this.checkWritable(directory);
+        this.checkHidden(input.user, input.file.name);
         const finalPath = await freePath(directory, checkName(input.file.name));
 
         await Bun.write(finalPath, input.file);
@@ -218,8 +235,8 @@ class FilesRepository{
         }
 
         const source = await this.checkPrivate(input.user, await resolveInside(root, path));
-        if(input.user.role !== "admin" && isInside(source, this.appPath)){
-            throw new Err(403, undefined, "this folder contains the folder of this app, so only the admin can copy it");
+        if(isInside(source, this.appPath)){
+            throw new Err(403, undefined, "this folder contains the folder of this app, so it can't be copied");
         }
         if(!await pathExists(source)){
             throw new Err(404, undefined, "File not found");
@@ -297,6 +314,7 @@ class FilesRepository{
 
     createDir = async(user: User, directory: string, name: string) =>{
         checkName(name);
+        this.checkHidden(user, name);
         const parent = await this.directory(user, directory);
         this.checkWritable(parent);
 

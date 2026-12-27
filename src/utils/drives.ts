@@ -1,4 +1,6 @@
-import type { Drive, DriveType } from "../common";
+import { statfs } from "fs/promises";
+import { homedir } from "os";
+import type { Drive, DriveType, OpenableDrive, Role } from "../common";
 
 const isWindows = process.platform === "win32";
 
@@ -37,9 +39,15 @@ export const parseDrives = (output: string): Drive[] =>{
     return drives.sort((a, b)=> a.letter.localeCompare(b.letter));
 }
 
+// Linux has no drive letters. There, the main drive is the one that holds the home folder.
+const readMainDrive = async (): Promise<Drive> =>{
+    const { bsize, blocks, bavail } = await statfs(homedir());
+    return { letter: "/", label: "", type: "local", fileSystem: "", total: blocks * bsize, free: bavail * bsize };
+}
+
 const readDrives = async (): Promise<Drive[]> =>{
     if(!isWindows){
-        return [];
+        return [await readMainDrive()];
     }
 
     const child = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", SCRIPT], { stdout: "pipe", stderr: "pipe", windowsHide: true });
@@ -69,4 +77,14 @@ export const listDrives = (): Promise<Drive[]> =>{
         latest = current;
     }
     return latest.drives;
+}
+
+const systemDrive = isWindows ? (process.env.SystemDrive ?? "C:").toUpperCase() : "/";
+
+// The admin can open every drive. Everyone else only sees the main one, which takes them to the home folder.
+export const drivesFor = (role: Role, drives: Drive[], main = systemDrive): OpenableDrive[] =>{
+    if(role === "admin"){
+        return drives.map(drive => ({ ...drive, path: splitDrivePath(drive.letter) ? `/${drive.letter}` : "/" }));
+    }
+    return drives.filter(({ letter }) => letter === main).map(drive => ({ ...drive, path: "/" }));
 }

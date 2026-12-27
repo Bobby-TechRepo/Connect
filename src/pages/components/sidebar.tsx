@@ -29,9 +29,9 @@ const Libraries: Component<{ selected?: () => void }> = (props) =>{
         return libraries.find(({ name }) => name === first)?.name ?? "Home";
     }
 
-    const open = (name: string) =>{
+    const open = (path: string) =>{
         closeStream();
-        goto(name === "Home" ? "/" : `/${name}`);
+        goto(path);
         props.selected?.();
     }
 
@@ -39,7 +39,7 @@ const Libraries: Component<{ selected?: () => void }> = (props) =>{
         <nav class="nav" aria-label="Library">
             <For each={libraries}>
                 {({ name, icon }) => (
-                    <button type="button" class="nav-item" classList={{ "nav-item-active": current() === name }} aria-current={current() === name ? "page" : undefined} title={name} onClick={()=> open(name)}>
+                    <button type="button" class="nav-item" classList={{ "nav-item-active": current() === name }} aria-current={current() === name ? "page" : undefined} title={name} onClick={()=> open(name === "Home" ? "/" : `/${name}`)}>
                         <Icon name={icon} />
                         <span>{name}</span>
                     </button>
@@ -49,7 +49,7 @@ const Libraries: Component<{ selected?: () => void }> = (props) =>{
                 <h2 class="nav-heading">Drives</h2>
                 <For each={drives()}>
                     {(drive) => (
-                        <button type="button" class="nav-item nav-drive" classList={{ "nav-item-active": current() === drive.letter }} aria-current={current() === drive.letter ? "page" : undefined} title={formatDrive(drive)} onClick={()=> open(drive.letter)}>
+                        <button type="button" class="nav-item nav-drive" classList={{ "nav-item-active": current() === drive.letter }} aria-current={current() === drive.letter ? "page" : undefined} title={formatDrive(drive)} onClick={()=> open(drive.path)}>
                             <Icon name={driveIcons[drive.type]} />
                             <span class="nav-letter">{drive.letter}</span>
                             <span class="nav-drive-text">

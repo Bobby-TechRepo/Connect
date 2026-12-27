@@ -7,8 +7,7 @@ import FileCopying from "../popups/file-copying";
 import useWS from "../../utils/ws-hook";
 import { encodePath, request } from "../../utils/util";
 import usePageHook, { type PageState } from "../../utils/page-hook";
-import { useUserContext } from "./user";
-import type { Drive } from "../../common";
+import type { OpenableDrive } from "../../common";
 import CreateFolder from "../popups/create-folder";
 import { showToast } from "../../utils/toast";
 
@@ -36,8 +35,8 @@ interface AppContextProviderType {
     deleteFile: (file: string) => void;
     deleteSelf: () => void;
     reload: ()=> void;
-    // only the admin has any
-    drives: () => Drive[];
+    // the admin has all of them, everyone else only the main one
+    drives: () => OpenableDrive[];
     appState: ()=> AppContextType;
     closeStream: () => void;
     saveClipboard: (clipboard: Clipboard) => void;
@@ -67,8 +66,7 @@ const AppContextProvider: ParentComponent = (props) =>{
     const [popUpState, setPopUpState] = createSignal<PopUpState>({ action: "None" });
     const [copyProgress, setCopyProgress] = createSignal<ProgressReport<CopyProgressEvent>>();
     const [deleteProgress, setDeleteProgress] = createSignal<ProgressReport<DeletePregressEvent>>();
-    const [drives, setDrives] = createSignal<Drive[]>([]);
-    const { sessionState } = useUserContext();
+    const [drives, setDrives] = createSignal<OpenableDrive[]>([]);
     const { setMessageListener, send } = useWS('/api/process');
 
     const page = usePageHook<AppPages, AppPanels>("Directory");
@@ -111,13 +109,10 @@ const AppContextProvider: ParentComponent = (props) =>{
     }
 
     const fetchDrives = async () =>{
-        if(sessionState().data?.user.role !== "admin"){
-            return;
-        }
         try{
             const result = await request({ url: "/drives" });
             if(result.isFirst){
-                setDrives(result.first.data as Drive[]);
+                setDrives(result.first.data as OpenableDrive[]);
             }else{
                 console.error(result.second.error);
             }

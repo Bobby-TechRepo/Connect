@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { Role, User } from "../src/common";
 import FilesRepository from "../src/repositories/files_repository";
-import { listDrives, parseDrives, splitDrivePath } from "../src/utils/drives";
+import { privateFolder } from "../src/utils/app";
+import { drivesFor, listDrives, parseDrives, splitDrivePath } from "../src/utils/drives";
 
 // Folders stand in for the drives, so that this runs on any computer. On Linux, E: really is another drive.
 let base: string, other: string, files: FilesRepository;
@@ -32,36 +33,94 @@ afterAll(()=>{
     rmSync(other, { recursive: true, force: true });
 });
 
-test("only the admin can reach the folder of this app", async ()=>{
+test("nobody can reach the folder of this app, not even the admin", async ()=>{
     const homePath = join(base, "d/users/me");
     const appPath = join(homePath, "Apps/connect");
     mkdirSync(appPath, { recursive: true });
     writeFileSync(join(appPath, ".env"), "secret");
-    const repository = new FilesRepository({ homePath, appPath, systemPaths: [] });
-    const user = as("user");
+    symlinkSync(appPath, join(homePath, "Documents/link"), "junction");
+    const repository = new FilesRepository({ homePath, appPath, driveRoot: letter => letter === "D:" ? join(base, "d") : undefined, systemPaths: [] });
 
-    const attempts = [
-        () => repository.get(user, "/Apps/connect"),
-        () => repository.open(user, "/Apps/connect/.env"),
-        () => repository.copy({ user, filePath: "/Apps/connect/.env", dest: "/Documents" }),
-        () => repository.copy({ user, filePath: "/Apps", dest: "/Documents" }),
-        () => repository.move({ user, filePath: "/Apps/connect/.env", dest: "/Documents" }),
-        () => repository.move({ user, filePath: "/Apps", dest: "/Documents" }),
-        () => repository.move({ user, filePath: "/Documents/note.txt", dest: "/Apps/connect" }),
-        () => repository.rename({ user, directory: "/Apps/connect", fileName: ".env", newName: "env.txt" }),
-        () => repository.delete({ user, path: "/Apps/connect", fileName: ".env" }),
-        () => repository.createDir(user, "/Apps/connect", "new"),
-        () => repository.save({ user, path: "/Apps/connect", file: new File(["x"], "x.txt") })
-    ];
-    for(const attempt of attempts){
-        expect(await attempt().then(() => "allowed", error => error.status ?? error.code ?? "refused")).not.toBe("allowed");
+    for(const [user, root] of [[as("user"), ""], [admin, ""], [admin, "/D:/users/me"]] as const){
+        const attempts = [
+            () => repository.get(user, `${root}/Apps/connect`),
+            () => repository.get(user, `${root}/Documents/link`),
+            () => repository.open(user, `${root}/Apps/connect/.env`),
+            () => repository.open(user, `${root}/Documents/link/.env`),
+            () => repository.copy({ user, filePath: `${root}/Apps/connect/.env`, dest: "/Documents" }),
+            () => repository.copy({ user, filePath: `${root}/Apps/connect`, dest: "/Documents" }),
+            () => repository.copy({ user, filePath: `${root}/Documents/link`, dest: "/Documents" }),
+            () => repository.copy({ user, filePath: `${root}/Apps`, dest: "/Documents" }),
+            () => repository.move({ user, filePath: `${root}/Apps/connect/.env`, dest: "/Documents" }),
+            () => repository.move({ user, filePath: `${root}/Apps`, dest: "/Documents" }),
+            () => repository.move({ user, filePath: "/Documents/note.txt", dest: `${root}/Apps/connect` }),
+            () => repository.rename({ user, directory: `${root}/Apps/connect`, fileName: ".env", newName: "env.txt" }),
+            () => repository.rename({ user, directory: `${root}/Apps`, fileName: "connect", newName: "x" }),
+            () => repository.delete({ user, path: `${root}/Apps/connect`, fileName: ".env" }),
+            () => repository.delete({ user, path: `${root}/`, fileName: "Apps" }),
+            () => repository.createDir(user, `${root}/Apps/connect`, "new"),
+            () => repository.save({ user, path: `${root}/Apps/connect`, file: new File(["x"], "x.txt") })
+        ];
+        for(const attempt of attempts){
+            expect(await attempt().then(() => "allowed", error => error.code)).toBe(403);
+        }
+        expect((await repository.get(user, `${root}/Apps`)).files).toEqual([]);
     }
     expect(readFileSync(join(appPath, ".env"), "utf8")).toBe("secret");
-    expect((await repository.get(admin, "/Apps/connect")).name).toBe("connect");
+    unlinkSync(join(homePath, "Documents/link"));
     rmSync(join(homePath, "Apps"), { recursive: true });
 });
 
-// A folder inside the home folder that this app runs from, and the refusals for everyone but the admin
+test("names that start with a dot are out of reach for everyone but the admin", async ()=>{
+    const homePath = join(base, "dots");
+    mkdirSync(join(homePath, "Documents/.keys"), { recursive: true });
+    writeFileSync(join(homePath, "Documents/.keys/id"), "secret");
+    writeFileSync(join(homePath, "Documents/.note"), "secret");
+    writeFileSync(join(homePath, "Documents/a.txt"), "a");
+    symlinkSync(join(homePath, "Documents/.keys"), join(homePath, "Documents/link"), "junction");
+    const repository = new FilesRepository({ homePath, systemPaths: [] });
+
+    for(const user of [as("user"), as("guest")]){
+        const attempts = [
+            () => repository.get(user, "/Documents/.keys"),
+            () => repository.get(user, "/Documents/link"),
+            () => repository.get(user, "/Documents/.missing"),
+            () => repository.open(user, "/Documents/.note"),
+            () => repository.open(user, "/Documents/.keys/id"),
+            () => repository.open(user, "/Documents/link/id"),
+            () => repository.copy({ user, filePath: "/Documents/.keys/id", dest: "/Documents" }),
+            () => repository.copy({ user, filePath: "/Documents/a.txt", dest: "/Documents/.keys" }),
+            () => repository.move({ user, filePath: "/Documents/.note", dest: "/" }),
+            () => repository.rename({ user, directory: "/Documents", fileName: ".note", newName: "note" }),
+            () => repository.rename({ user, directory: "/Documents", fileName: "a.txt", newName: ".a" }),
+            () => repository.delete({ user, path: "/Documents", fileName: ".note" }),
+            () => repository.createDir(user, "/Documents", ".new"),
+            () => repository.save({ user, path: "/Documents", file: new File(["x"], ".new") })
+        ];
+        for(const attempt of attempts){
+            expect(await attempt().then(() => "allowed", error => error.code)).toBe(403);
+        }
+        expect((await repository.get(user, "/Documents")).files.some(({ name }) => name.startsWith("."))).toBe(false);
+    }
+    expect(await (await repository.open(as("user"), "/Documents/a.txt")).file.text()).toBe("a");
+    const names = async (user: User) => (await repository.get(user, "/Documents")).files.map(({ name }) => name).sort();
+    const count = async (user: User) => (await repository.get(user, "/")).files.find(({ name }) => name === "Documents")!.fileCount;
+    expect(await names(admin)).toEqual([".keys", ".note", "a.txt", "link"]);
+    expect([await count(admin), await count(as("user"))]).toEqual([3, 2]);
+    expect((await repository.get(admin, "/Documents/.keys")).files.map(({ path }) => path)).toEqual(["/Documents/.keys/id"]);
+    expect(await (await repository.open(admin, "/Documents/.note")).file.text()).toBe("secret");
+});
+
+test("a program inside the project's dist folder keeps the whole project private", ()=>{
+    const project = join(base, "project");
+    mkdirSync(join(project, "dist/connect"), { recursive: true });
+    expect(privateFolder(join(project, "dist/connect"))).toBe(join(project, "dist/connect"));
+    writeFileSync(join(project, "release.ts"), "");
+    expect(privateFolder(join(project, "dist/connect"))).toBe(project);
+    expect(privateFolder(project)).toBe(project);
+});
+
+// Reaching a folder that this app runs from has to be refused
 const expectProtected = async (repository: FilesRepository, parent: string, name: string) =>{
     const user = as("user");
     const attempts = [
@@ -136,6 +195,19 @@ test.if(process.platform === "win32")("this computer's drives are listed", async
     expect(path).toBe(`/${process.env.SystemDrive}`);
     expect(files.some(({ name }) => name.toLowerCase() === "windows")).toBe(true);
 }, 20_000);
+
+test("only the admin gets every drive, for others the main one opens the home folder", ()=>{
+    const drive = (letter: string) => ({ letter, label: "", type: "local" as const, fileSystem: "NTFS", total: 10, free: 5 });
+    const paths = (role: Role, letters: string[], main: string) => drivesFor(role, letters.map(drive), main).map(({ letter, path }) => [letter, path]);
+
+    expect(paths("admin", ["C:", "D:"], "C:")).toEqual([["C:", "/C:"], ["D:", "/D:"]]);
+    for(const role of ["user", "guest"] as const){
+        expect(paths(role, ["C:", "D:"], "C:")).toEqual([["C:", "/"]]);
+    }
+    // Linux
+    expect(paths("user", ["/"], "/")).toEqual([["/", "/"]]);
+    expect(paths("admin", ["/"], "/")).toEqual([["/", "/"]]);
+});
 
 test("the admin can browse a drive, without what Windows keeps there", async ()=>{
     const drive = await files.get(admin, "/D:");

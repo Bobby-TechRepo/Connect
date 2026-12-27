@@ -4,7 +4,7 @@ import { staticPlugin } from "@elysiajs/static";
 import api from "./api";
 import { decodePath, htmlBuilder, isUnderMaintenance, isVideoOrAudio } from "./utils/util";
 import { toFailure } from "./utils/error";
-import { listDrives } from "./utils/drives";
+import { drivesFor, listDrives } from "./utils/drives";
 import { seed } from "./config";
 import auth, { sitePlugin } from "./auth";
 
@@ -123,12 +123,15 @@ app.use(sitePlugin).get("/config", async({ config, status }) =>{
     return status(401, { message: "only admins is allowed to update site settings" });
 }, { body: t.Object({ maintenanceMode: t.Optional(t.Boolean()), allowGuestSignup: t.Optional(t.Boolean()), allowGuestDownload: t.Optional(t.Boolean()) }) });
 
-app.use(sitePlugin).get("/drives", async ({ session, status }) =>{
-    if(session?.user.role !== "admin"){
-        return status(401, { message: "only the admin can open drives" });
+app.use(sitePlugin).get("/drives", async ({ session, config, status }) =>{
+    if(!session){
+        return status(401, { message: 'Unauthorized access' });
+    }
+    if(isUnderMaintenance(session.user, config)){
+        return status(503, { message: config?.maintenanceMessage });
     }
     try{
-        return status(200, await listDrives());
+        return status(200, drivesFor(session.user.role, await listDrives()));
     }catch(error){
         console.error("reading drives exception: ", error);
         return status(503, { message: "the drives can't be read" });
